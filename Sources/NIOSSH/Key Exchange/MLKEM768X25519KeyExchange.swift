@@ -52,40 +52,43 @@ import Foundation
 @available(macOS 26.0, iOS 26.0, watchOS 26.0, tvOS 26.0, macCatalyst 26.0, visionOS 26.0, *)
 struct MLKEM768X25519KeyExchange: EllipticCurveKeyExchangeProtocol {
     /// Size in bytes of an ML-KEM-768 encapsulation (public) key (FIPS 203, section 8)
-    static let mlkemPublicKeySize = 1184
+    static var mlkemPublicKeySize: Int { 1184 }
 
     /// Size in bytes of an ML-KEM-768 ciphertext (FIPS 203, section 8)
-    static let mlkemCiphertextSize = 1088
+    static var mlkemCiphertextSize: Int { 1088 }
 
     /// Size in bytes of an X25519 public key (RFC 7748, section 6.1)
-    static let x25519PublicKeySize = 32
+    static var x25519PublicKeySize: Int { 32 }
 
-    private var previousSessionIdentifier: ByteBuffer?
-    private var ourRole: SSHConnectionRole
+    /// Which end we are, holding the client's ephemeral keys where they
+    /// belong. Because the keys live in the `client` case there is nothing
+    /// optional to unwrap, so being the wrong role is the only thing left to
+    /// check. The server's ephemeral key is a local in
+    /// `completeKeyExchangeServerSide`: it is made and used there.
+    private enum Role {
+        case client(x25519: Curve25519.KeyAgreement.PrivateKey, mlkem: MLKEM768.PrivateKey)
+        case server
 
-    // The client's ephemeral keys, made in init
-    private var clientX25519PrivateKey: Curve25519.KeyAgreement.PrivateKey?
-    private var clientMLKEMPrivateKey: MLKEM768.PrivateKey?
+        var side: SSHKeyExchangeSide {
+            switch self {
+            case .client: return .client
+            case .server: return .server
+            }
+        }
+    }
 
-    // The server's ephemeral key, made in completeKeyExchangeServerSide
-    private var serverX25519PrivateKey: Curve25519.KeyAgreement.PrivateKey?
-
-    // K, the SHA-256 digest of (MLKEM_SS || X25519_SS). We keep it as raw
-    // bytes because it goes into the exchange hash as a `string`.
-    private var sharedSecretDigest: [UInt8]?
-
-    // Both payloads go into the exchange hash exactly as they were sent, so
-    // we keep them until we compute the hash. (On the client,
-    // makeClientInitPayload rebuilds the init payload from the keys instead.)
-    private var clientInitPayload: ByteBuffer?
-    private var serverReplyPayload: ByteBuffer?
+    private let previousSessionIdentifier: ByteBuffer?
+    private let role: Role
 
     init(ourRole: SSHConnectionRole, previousSessionIdentifier: ByteBuffer?) throws {
-        self.ourRole = ourRole
         self.previousSessionIdentifier = previousSessionIdentifier
         if ourRole.isClient {
-            self.clientX25519PrivateKey = Curve25519.KeyAgreement.PrivateKey()
-            self.clientMLKEMPrivateKey = try MLKEM768.PrivateKey()
+            self.role = .client(
+                x25519: Curve25519.KeyAgreement.PrivateKey(),
+                mlkem: try MLKEM768.PrivateKey()
+            )
+        } else {
+            self.role = .server
         }
     }
 
@@ -98,72 +101,78 @@ struct MLKEM768X25519KeyExchange: EllipticCurveKeyExchangeProtocol {
     func initiateKeyExchangeClientSide(
         allocator: ByteBufferAllocator
     ) -> SSHMessage.KeyExchangeECDHInitMessage {
-        precondition(self.ourRole.isClient, "Only clients may initiate the client side key exchange!")
-        return .init(publicKey: self.makeClientInitPayload(allocator: allocator))
+        guard case .client(let x25519, let mlkem) = self.role else {
+            preconditionFailure("Only clients may initiate the client side key exchange!")
+        }
+        return .init(
+            publicKey: Self.makeClientInitPayload(x25519: x25519, mlkem: mlkem, allocator: allocator)
+        )
     }
 
     // The client's init payload: the ML-KEM-768 encapsulation key, then the
     // X25519 public key. We rebuild it from the keys each time we need it, so
     // initiateKeyExchangeClientSide doesn't have to store it.
-    private func makeClientInitPayload(allocator: ByteBufferAllocator) -> ByteBuffer {
-        guard
-            let clientX25519PrivateKey = self.clientX25519PrivateKey,
-            let clientMLKEMPrivateKey = self.clientMLKEMPrivateKey
-        else {
-            preconditionFailure("Only clients have an init payload")
-        }
-
+    private static func makeClientInitPayload(
+        x25519: Curve25519.KeyAgreement.PrivateKey,
+        mlkem: MLKEM768.PrivateKey,
+        allocator: ByteBufferAllocator
+    ) -> ByteBuffer {
         var payload = allocator.buffer(capacity: Self.mlkemPublicKeySize + Self.x25519PublicKeySize)
-        payload.writeBytes(clientMLKEMPrivateKey.publicKey.rawRepresentation)
-        payload.writeBytes(clientX25519PrivateKey.publicKey.rawRepresentation)
+        payload.writeBytes(mlkem.publicKey.rawRepresentation)
+        payload.writeBytes(x25519.publicKey.rawRepresentation)
         return payload
     }
 
-    mutating func receiveServerKeyExchangePayload(
+    func receiveServerKeyExchangePayload(
         serverKeyExchangeMessage message: SSHMessage.KeyExchangeECDHReplyMessage,
         initialExchangeBytes: inout ByteBuffer,
         allocator: ByteBufferAllocator,
         expectedKeySizes: ExpectedKeySizes
     ) throws -> KeyExchangeResult {
-        precondition(self.ourRole.isClient, "Only clients may receive a server key exchange packet!")
-
-        guard
-            let clientX25519PrivateKey = self.clientX25519PrivateKey,
-            let clientMLKEMPrivateKey = self.clientMLKEMPrivateKey
-        else {
-            preconditionFailure("Clients make their keys in init")
+        guard case .client(let clientX25519PrivateKey, let clientMLKEMPrivateKey) = self.role else {
+            preconditionFailure("Only clients may receive a server key exchange packet!")
         }
-        let clientInitPayload = self.makeClientInitPayload(allocator: allocator)
+        let clientInitPayload = Self.makeClientInitPayload(
+            x25519: clientX25519PrivateKey,
+            mlkem: clientMLKEMPrivateKey,
+            allocator: allocator
+        )
 
-        var replyBytes = message.publicKey
-        guard replyBytes.readableBytes == Self.mlkemCiphertextSize + Self.x25519PublicKeySize else {
-            throw NIOSSHError.invalidEncryptedPacketLength
-        }
-        self.serverReplyPayload = replyBytes
-
+        let serverReplyPayload = message.publicKey
+        var replyBytes = serverReplyPayload
         guard
             let mlkemCiphertext = replyBytes.readBytes(length: Self.mlkemCiphertextSize),
-            let serverX25519PublicKeyBytes = replyBytes.readBytes(length: Self.x25519PublicKeySize)
+            let serverX25519PublicKeyBytes = replyBytes.readBytes(length: Self.x25519PublicKeySize),
+            replyBytes.readableBytes == 0
         else {
-            throw NIOSSHError.invalidEncryptedPacketLength
+            throw NIOSSHError.invalidSSHMessage(
+                reason: """
+                    Invalid mlkem768x25519-sha256 reply payload: expected \
+                    \(Self.mlkemCiphertextSize + Self.x25519PublicKeySize) bytes, \
+                    got \(serverReplyPayload.readableBytes)
+                    """
+            )
         }
 
         let mlkemSharedSecret = try clientMLKEMPrivateKey.decapsulate(mlkemCiphertext)
         let serverX25519PublicKey = try Curve25519.KeyAgreement.PublicKey(
             rawRepresentation: serverX25519PublicKeyBytes
         )
-        let x25519SharedSecret = try clientX25519PrivateKey.sharedSecretFromKeyAgreement(
+        // generatedSharedSecret, not sharedSecretFromKeyAgreement: it refuses
+        // an all-zero secret, which is what a low-order point produces.
+        let x25519SharedSecret = try clientX25519PrivateKey.generatedSharedSecret(
             with: serverX25519PublicKey
         )
 
-        self.deriveHybridSharedSecret(
+        let sharedSecretDigest = Self.deriveHybridSharedSecret(
             mlkemSharedSecret: mlkemSharedSecret,
             x25519SharedSecret: x25519SharedSecret
         )
 
         let (kexResult, exchangeHash) = self.finalizeKeyExchange(
+            sharedSecretDigest: sharedSecretDigest,
             clientInitPayload: clientInitPayload,
-            serverReplyPayload: self.serverReplyPayload!,
+            serverReplyPayload: serverReplyPayload,
             initialExchangeBytes: &initialExchangeBytes,
             serverHostKey: message.hostKey,
             allocator: allocator,
@@ -179,30 +188,34 @@ struct MLKEM768X25519KeyExchange: EllipticCurveKeyExchangeProtocol {
 
     // MARK: - Server side
 
-    mutating func completeKeyExchangeServerSide(
+    func completeKeyExchangeServerSide(
         clientKeyExchangeMessage message: SSHMessage.KeyExchangeECDHInitMessage,
         serverHostKey: NIOSSHPrivateKey,
         initialExchangeBytes: inout ByteBuffer,
         allocator: ByteBufferAllocator,
         expectedKeySizes: ExpectedKeySizes
     ) throws -> (KeyExchangeResult, SSHMessage.KeyExchangeECDHReplyMessage) {
-        precondition(self.ourRole.isServer, "Only servers may receive a client key exchange packet!")
-
-        var initBytes = message.publicKey
-        guard initBytes.readableBytes == Self.mlkemPublicKeySize + Self.x25519PublicKeySize else {
-            throw NIOSSHError.invalidEncryptedPacketLength
+        guard case .server = self.role else {
+            preconditionFailure("Only servers may receive a client key exchange packet!")
         }
-        self.clientInitPayload = initBytes
 
+        let clientInitPayload = message.publicKey
+        var initBytes = clientInitPayload
         guard
             let mlkemPublicKeyBytes = initBytes.readBytes(length: Self.mlkemPublicKeySize),
-            let clientX25519PublicKeyBytes = initBytes.readBytes(length: Self.x25519PublicKeySize)
+            let clientX25519PublicKeyBytes = initBytes.readBytes(length: Self.x25519PublicKeySize),
+            initBytes.readableBytes == 0
         else {
-            throw NIOSSHError.invalidEncryptedPacketLength
+            throw NIOSSHError.invalidSSHMessage(
+                reason: """
+                    Invalid mlkem768x25519-sha256 init payload: expected \
+                    \(Self.mlkemPublicKeySize + Self.x25519PublicKeySize) bytes, \
+                    got \(clientInitPayload.readableBytes)
+                    """
+            )
         }
 
         let serverX25519PrivateKey = Curve25519.KeyAgreement.PrivateKey()
-        self.serverX25519PrivateKey = serverX25519PrivateKey
 
         let mlkemPublicKey = try MLKEM768.PublicKey(rawRepresentation: mlkemPublicKeyBytes)
         let encapsulation = try mlkemPublicKey.encapsulate()
@@ -212,26 +225,30 @@ struct MLKEM768X25519KeyExchange: EllipticCurveKeyExchangeProtocol {
         let clientX25519PublicKey = try Curve25519.KeyAgreement.PublicKey(
             rawRepresentation: clientX25519PublicKeyBytes
         )
-        let x25519SharedSecret = try serverX25519PrivateKey.sharedSecretFromKeyAgreement(
+        // generatedSharedSecret, not sharedSecretFromKeyAgreement: it refuses
+        // an all-zero secret, which is what a low-order point produces.
+        let x25519SharedSecret = try serverX25519PrivateKey.generatedSharedSecret(
             with: clientX25519PublicKey
         )
 
-        self.deriveHybridSharedSecret(
+        let sharedSecretDigest = Self.deriveHybridSharedSecret(
             mlkemSharedSecret: mlkemSharedSecret,
             x25519SharedSecret: x25519SharedSecret
         )
 
-        guard mlkemCiphertext.count == Self.mlkemCiphertextSize else {
-            throw NIOSSHError.invalidEncryptedPacketLength
-        }
+        // This is our own ciphertext, so a wrong length here is our bug.
+        precondition(
+            mlkemCiphertext.count == Self.mlkemCiphertextSize,
+            "ML-KEM-768 encapsulation produced \(mlkemCiphertext.count) bytes, expected \(Self.mlkemCiphertextSize)"
+        )
 
         var replyPayload = allocator.buffer(capacity: Self.mlkemCiphertextSize + Self.x25519PublicKeySize)
         replyPayload.writeBytes(mlkemCiphertext)
         replyPayload.writeBytes(serverX25519PrivateKey.publicKey.rawRepresentation)
-        self.serverReplyPayload = replyPayload
 
         let (kexResult, exchangeHash) = self.finalizeKeyExchange(
-            clientInitPayload: self.clientInitPayload!,
+            sharedSecretDigest: sharedSecretDigest,
+            clientInitPayload: clientInitPayload,
             serverReplyPayload: replyPayload,
             initialExchangeBytes: &initialExchangeBytes,
             serverHostKey: serverHostKey.publicKey,
@@ -251,23 +268,24 @@ struct MLKEM768X25519KeyExchange: EllipticCurveKeyExchangeProtocol {
 
     // MARK: - Hybrid secret derivation
 
-    /// Sets `K` to `SHA-256(MLKEM_SS || X25519_SS)`. Per the IETF draft,
-    /// hashing the two secrets avoids domain separation problems. It also
-    /// gives `K` a fixed length, so the key derivation after it works the same
-    /// as in the other SHA-256 key exchange methods.
-    private mutating func deriveHybridSharedSecret(
+    /// `K = SHA-256(MLKEM_SS || X25519_SS)`. Per the IETF draft, hashing the
+    /// two secrets avoids domain separation problems. It also gives `K` a
+    /// fixed length, so the key derivation after it works the same as in the
+    /// other SHA-256 key exchange methods.
+    private static func deriveHybridSharedSecret(
         mlkemSharedSecret: SymmetricKey,
         x25519SharedSecret: SharedSecret
-    ) {
+    ) -> SHA256.Digest {
         var hasher = SHA256()
         mlkemSharedSecret.withUnsafeBytes { hasher.update(bufferPointer: $0) }
         x25519SharedSecret.withUnsafeBytes { hasher.update(bufferPointer: $0) }
-        self.sharedSecretDigest = Array(hasher.finalize())
+        return hasher.finalize()
     }
 
     // MARK: - Exchange hash and session keys
 
     private func finalizeKeyExchange(
+        sharedSecretDigest: SHA256.Digest,
         clientInitPayload: ByteBuffer,
         serverReplyPayload: ByteBuffer,
         initialExchangeBytes: inout ByteBuffer,
@@ -275,24 +293,18 @@ struct MLKEM768X25519KeyExchange: EllipticCurveKeyExchangeProtocol {
         allocator: ByteBufferAllocator,
         expectedKeySizes: ExpectedKeySizes
     ) -> (KeyExchangeResult, SHA256.Digest) {
-        guard let sharedSecretDigest = self.sharedSecretDigest else {
-            preconditionFailure("finalizeKeyExchange called before deriveHybridSharedSecret")
-        }
-
         initialExchangeBytes.writeCompositeSSHString {
             $0.writeSSHHostKey(serverHostKey)
         }
 
         // Both sides hash the client's init payload, then the server's reply.
         // That's the order in the IETF draft and in OpenSSH 9.9.
-        var initPayloadCopy = clientInitPayload
-        var replyPayloadCopy = serverReplyPayload
-        initialExchangeBytes.writeCompositeSSHString { $0.writeBuffer(&initPayloadCopy) }
-        initialExchangeBytes.writeCompositeSSHString { $0.writeBuffer(&replyPayloadCopy) }
+        initialExchangeBytes.writeCompositeSSHString { $0.writeImmutableBuffer(clientInitPayload) }
+        initialExchangeBytes.writeCompositeSSHString { $0.writeImmutableBuffer(serverReplyPayload) }
 
         var hasher = SHA256()
         hasher.update(data: initialExchangeBytes.readableBytesView)
-        Self.updateAsSSHString(&hasher, sharedSecretDigest: sharedSecretDigest)
+        hasher.updateAsSSHString(sharedSecret: sharedSecretDigest)
 
         let exchangeHash = hasher.finalize()
 
@@ -305,87 +317,17 @@ struct MLKEM768X25519KeyExchange: EllipticCurveKeyExchangeProtocol {
             sessionID = hashBytes
         }
 
-        let keys = self.generateKeys(
-            sharedSecretDigest: sharedSecretDigest,
+        // This method encodes K as an SSH string. Everything after that is the
+        // RFC 4253 section 7.2 derivation, which every method shares.
+        let keys = SSHKeyDerivation<SHA256>(
             exchangeHash: exchangeHash,
-            sessionID: sessionID,
-            expectedKeySizes: expectedKeySizes
-        )
+            sessionID: sessionID
+        ) {
+            $0.updateAsSSHString(sharedSecret: sharedSecretDigest)
+        }
+        .sessionKeys(side: self.role.side, expectedKeySizes: expectedKeySizes)
 
         return (KeyExchangeResult(sessionID: sessionID, keys: keys), exchangeHash)
-    }
-
-    /// For this method `K` goes into the exchange hash and the key
-    /// derivation as an SSH `string`: a 4-byte big-endian length (always 32
-    /// here), then the digest bytes as they are. Unlike an `mpint`, there's
-    /// no leading zero added when the high bit is set and no leading zeros
-    /// stripped. If we encoded it as an `mpint`, we'd only match OpenSSH when
-    /// the digest's first byte is nonzero with its high bit clear. About half
-    /// of all connections to OpenSSH would fail with
-    /// `invalidExchangeHashSignature`.
-    ///
-    /// https://github.com/openssh/openssh-portable/blob/ebdaacf4907033af1cbf1fef593436081dcd67a7/kexmlkem768x25519.c#L152-L156
-    private static func updateAsSSHString(_ hasher: inout SHA256, sharedSecretDigest: [UInt8]) {
-        var lengthBE = UInt32(sharedSecretDigest.count).bigEndian
-        withUnsafeBytes(of: &lengthBE) { hasher.update(bufferPointer: $0) }
-        hasher.update(data: sharedSecretDigest)
-    }
-
-    /// Derives the six session keys (an IV, an encryption key and a MAC key
-    /// for each direction) from `K`, `H` and the session ID. This is RFC 4253
-    /// section 7.2 with `HASH = SHA-256`.
-    private func generateKeys(
-        sharedSecretDigest: [UInt8],
-        exchangeHash: SHA256.Digest,
-        sessionID: ByteBuffer,
-        expectedKeySizes: ExpectedKeySizes
-    ) -> NIOSSHSessionKeys {
-        func deriveKey(letter: UInt8, expectedSize: Int) -> [UInt8] {
-            // K1 = HASH(K || H || letter || session_id)
-            var hasher = SHA256()
-            Self.updateAsSSHString(&hasher, sharedSecretDigest: sharedSecretDigest)
-            exchangeHash.withUnsafeBytes { hasher.update(bufferPointer: $0) }
-            hasher.update(data: [letter])
-            hasher.update(data: sessionID.readableBytesView)
-            var out = Array(hasher.finalize())
-            // K2 = HASH(K || H || K1); K3 = HASH(K || H || K1 || K2); ...
-            while out.count < expectedSize {
-                var extend = SHA256()
-                Self.updateAsSSHString(&extend, sharedSecretDigest: sharedSecretDigest)
-                exchangeHash.withUnsafeBytes { extend.update(bufferPointer: $0) }
-                extend.update(data: out)
-                out.append(contentsOf: extend.finalize())
-            }
-            return Array(out.prefix(expectedSize))
-        }
-
-        let ivCToS = deriveKey(letter: UInt8(ascii: "A"), expectedSize: expectedKeySizes.ivSize)
-        let ivSToC = deriveKey(letter: UInt8(ascii: "B"), expectedSize: expectedKeySizes.ivSize)
-        let encCToS = deriveKey(letter: UInt8(ascii: "C"), expectedSize: expectedKeySizes.encryptionKeySize)
-        let encSToC = deriveKey(letter: UInt8(ascii: "D"), expectedSize: expectedKeySizes.encryptionKeySize)
-        let macCToS = deriveKey(letter: UInt8(ascii: "E"), expectedSize: expectedKeySizes.macKeySize)
-        let macSToC = deriveKey(letter: UInt8(ascii: "F"), expectedSize: expectedKeySizes.macKeySize)
-
-        switch self.ourRole {
-        case .client:
-            return NIOSSHSessionKeys(
-                initialInboundIV: ivSToC,
-                initialOutboundIV: ivCToS,
-                inboundEncryptionKey: SymmetricKey(data: encSToC),
-                outboundEncryptionKey: SymmetricKey(data: encCToS),
-                inboundMACKey: SymmetricKey(data: macSToC),
-                outboundMACKey: SymmetricKey(data: macCToS)
-            )
-        case .server:
-            return NIOSSHSessionKeys(
-                initialInboundIV: ivCToS,
-                initialOutboundIV: ivSToC,
-                inboundEncryptionKey: SymmetricKey(data: encCToS),
-                outboundEncryptionKey: SymmetricKey(data: encSToC),
-                inboundMACKey: SymmetricKey(data: macCToS),
-                outboundMACKey: SymmetricKey(data: macSToC)
-            )
-        }
     }
 }
 #endif
