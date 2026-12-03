@@ -19,8 +19,11 @@ struct SSHPacketParser {
         case initialized
         case cleartextWaitingForLength
         case cleartextWaitingForBytes(UInt32)
-        case encryptedWaitingForLength(NIOSSHTransportProtection)
-        case encryptedWaitingForBytes(UInt32, NIOSSHTransportProtection)
+        // `macLength` is the protection's MAC length as validated by `addEncryption`. `macBytes` is a computed
+        // property on a scheme that may be user-supplied, so we use the value we checked rather than reading
+        // it again.
+        case encryptedWaitingForLength(NIOSSHTransportProtection, macLength: UInt32)
+        case encryptedWaitingForBytes(UInt32, NIOSSHTransportProtection, macLength: UInt32)
     }
 
     /// RFC 4253 §4.2 limits the SSH version string ("SSH-...") to 255 bytes, includes CR and LF.
@@ -71,14 +74,14 @@ struct SSHPacketParser {
         )
         precondition(
             maximumPacketSize <= Constants.maximumChannelPacketSize,
-            "maximumPacketSize must leave room for SSH framing and padding (RFC 4253 §6)."
+            "maximumPacketSize must be at most \(Constants.maximumChannelPacketSize) bytes"
         )
         self.isServer = isServer
         self.buffer = allocator.buffer(capacity: 0)
         self.state = .initialized
         self.sequenceNumber = 0
         // Add headroom for the SSH framing and padding (RFC 4253 §6).
-        self.maximumEncryptedPacketLength = maximumPacketSize + 1024
+        self.maximumEncryptedPacketLength = maximumPacketSize + Constants.packetFramingHeadroom
         self.preambleLineCount = 0
     }
 
@@ -89,12 +92,20 @@ struct SSHPacketParser {
     /// Encryption schemes can be added to a packet parser whenever encryption is negotiated.
     /// They must be added monotonically, and may only be added once, while the parser is in an
     /// idle state.
-    mutating func addEncryption(_ protection: NIOSSHTransportProtection) {
+    ///
+    /// - Throws: `NIOSSHError.keyExchangeNegotiationFailure` if the scheme's `macBytes` is outside
+    ///   `0...Constants.maximumMACLength`. The parser is left unchanged in that case.
+    mutating func addEncryption(_ protection: NIOSSHTransportProtection) throws {
+        // The key exchange rejects such schemes when it creates them, before changing any state.
+        // We check again here because the length arithmetic in decryptLength and parseCiphertext
+        // relies on it.
+        let macLength = try protection.validatedMACLength()
+
         switch self.state {
         case .cleartextWaitingForLength:
-            self.state = .encryptedWaitingForLength(protection)
+            self.state = .encryptedWaitingForLength(protection, macLength: macLength)
         case .encryptedWaitingForLength:
-            self.state = .encryptedWaitingForLength(protection)
+            self.state = .encryptedWaitingForLength(protection, macLength: macLength)
         case .cleartextWaitingForBytes, .initialized, .encryptedWaitingForBytes:
             preconditionFailure("Adding encryption in invalid state: \(self.state)")
         }
@@ -133,21 +144,21 @@ struct SSHPacketParser {
                 return message
             }
             return nil
-        case .encryptedWaitingForLength(let protection):
-            guard let length = try self.decryptLength(protection: protection) else {
+        case .encryptedWaitingForLength(let protection, let macLength):
+            guard let length = try self.decryptLength(protection: protection, macLength: macLength) else {
                 return nil
             }
 
             if let message = try self.parseCiphertext(length: length, protection: protection) {
-                self.state = .encryptedWaitingForLength(protection)
+                self.state = .encryptedWaitingForLength(protection, macLength: macLength)
                 self.sequenceNumber &+= 1
                 return message
             }
-            self.state = .encryptedWaitingForBytes(length, protection)
+            self.state = .encryptedWaitingForBytes(length, protection, macLength: macLength)
             return nil
-        case .encryptedWaitingForBytes(let length, let protection):
+        case .encryptedWaitingForBytes(let length, let protection, let macLength):
             if let message = try self.parseCiphertext(length: length, protection: protection) {
-                self.state = .encryptedWaitingForLength(protection)
+                self.state = .encryptedWaitingForLength(protection, macLength: macLength)
                 self.sequenceNumber &+= 1
                 return message
             }
@@ -295,7 +306,7 @@ struct SSHPacketParser {
         }
     }
 
-    private mutating func decryptLength(protection: NIOSSHTransportProtection) throws -> UInt32? {
+    private mutating func decryptLength(protection: NIOSSHTransportProtection, macLength: UInt32) throws -> UInt32? {
         let blockSize = protection.cipherBlockSize
         guard self.buffer.readableBytes >= blockSize else {
             return nil
@@ -314,7 +325,11 @@ struct SSHPacketParser {
             )
         }
 
-        return length + UInt32(protection.macBytes)
+        // This cannot overflow: length is at most Constants.maximumChannelPacketSize plus
+        // Constants.packetFramingHeadroom, and addEncryption validated macLength to be at most
+        // Constants.maximumMACLength. maximumChannelPacketSize is chosen so that this total,
+        // plus the 4-byte length field, is no more than Int32.max.
+        return length + macLength
     }
 
     private mutating func parsePlaintext(length: UInt32) throws -> SSHMessage? {
@@ -346,6 +361,8 @@ struct SSHPacketParser {
     }
 
     private mutating func parseCiphertext(length: UInt32, protection: NIOSSHTransportProtection) throws -> SSHMessage? {
+        // `length` comes from decryptLength, so `Int(length) + 4` is no more than Int32.max and
+        // cannot overflow, even where Int is 32 bits. See Constants.maximumChannelPacketSize.
         try self.buffer.rewindReaderOnError { buffer in
             guard var buffer = buffer.readSlice(length: Int(length) + MemoryLayout<UInt32>.size) else {
                 return nil

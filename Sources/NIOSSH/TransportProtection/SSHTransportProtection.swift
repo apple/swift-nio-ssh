@@ -59,6 +59,9 @@ public protocol NIOSSHTransportProtection: AnyObject {
     static var keySizes: ExpectedKeySizes { get }
 
     /// The number of bytes consumed by the MAC
+    ///
+    /// Must be between 0 and 64 inclusive, and must not change. A negotiated scheme reporting any
+    /// other value fails the key exchange.
     var macBytes: Int { get }
 
     /// Whether legnth of the packet will be encrypted. If length is not encrypted, it should be counted
@@ -102,5 +105,21 @@ extension NIOSSHTransportProtection {
     var cipherBlockSize: Int {
         // We just delegate to the static.
         Self.cipherBlockSize
+    }
+
+    /// Returns this scheme's MAC length, if it is one the packet parser supports.
+    ///
+    /// Schemes can be supplied by users, and keeping the MAC length within `0...Constants.maximumMACLength`
+    /// is what guarantees the parser's packet length arithmetic cannot overflow. `macBytes` is read only
+    /// once, so the value returned is the value checked. The remote peer chooses which of the offered
+    /// schemes is used, so an unsupported scheme fails the connection rather than trapping.
+    ///
+    /// - Throws: `NIOSSHError.keyExchangeNegotiationFailure` if `macBytes` is out of range.
+    func validatedMACLength() throws -> UInt32 {
+        let macBytes = self.macBytes
+        guard (0...Constants.maximumMACLength).contains(macBytes) else {
+            throw NIOSSHError.unsupportedMACLength(cipherName: Self.cipherName, macBytes: macBytes)
+        }
+        return UInt32(macBytes)
     }
 }

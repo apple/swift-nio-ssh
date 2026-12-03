@@ -39,7 +39,8 @@ public struct SSHServerConfiguration {
     ///
     /// - Precondition: Must be at least 32768 bytes, the uncompressed payload size
     ///   RFC 4253 §6.1 requires every implementation to support.
-    /// - Precondition: The packet size must leave 1024 bytes for headers and framing.
+    /// - Precondition: Must be at most 2,147,482,555 bytes (just under 2 GiB). This leaves room
+    ///   within `Int32.max` for SSH framing, padding and MAC.
     public var maximumPacketSize: Int = Constants.defaultMaximumChannelPacketSize {
         didSet {
             precondition(
@@ -48,7 +49,7 @@ public struct SSHServerConfiguration {
             )
             precondition(
                 self.maximumPacketSize <= Constants.maximumChannelPacketSize,
-                "maximumPacketSize must leave room for SSH framing and padding (RFC 4253 §6)."
+                "maximumPacketSize must be at most \(Constants.maximumChannelPacketSize) bytes"
             )
         }
     }
