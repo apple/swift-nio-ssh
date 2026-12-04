@@ -87,7 +87,7 @@ final class SSHEncryptedTrafficTests: XCTestCase {
     private func protect(_ protection: Protection) {
         let (clientProtection, serverProtection) = protection.protections()
         self.serializer.addEncryption(clientProtection)
-        self.parser.addEncryption(serverProtection)
+        XCTAssertNoThrow(try self.parser.addEncryption(serverProtection))
     }
 
     func testBasicEncryptedPacketExchange() {
@@ -134,7 +134,7 @@ final class SSHEncryptedTrafficTests: XCTestCase {
         let (clientProtection, _) = Protection.aes128.protections()
         let (_, serverProtection) = Protection.aes128.protections()
         self.serializer.addEncryption(clientProtection)
-        self.parser.addEncryption(serverProtection)
+        XCTAssertNoThrow(try self.parser.addEncryption(serverProtection))
 
         XCTAssertNoThrow(
             try self.serializer.serialize(message: .serviceRequest(.init(service: "some service")), to: &self.buffer)
@@ -162,7 +162,7 @@ final class SSHEncryptedTrafficTests: XCTestCase {
         )
         let protection = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: keys))
 
-        self.parser.addEncryption(protection)
+        try self.parser.addEncryption(protection)
 
         var buffer = ByteBufferAllocator().buffer(capacity: 1024)
         buffer.writeBytes([
