@@ -539,7 +539,7 @@ struct SSHKeyExchangeStateMachine {
     private func exchangerForAlgorithm(_ algorithm: Substring) throws -> EllipticCurveKeyExchangeProtocol {
         for implementation in Self.supportedKeyExchangeImplementations {
             if implementation.keyExchangeAlgorithmNames.contains(algorithm) {
-                return implementation.init(
+                return try implementation.init(
                     ourRole: self.role,
                     previousSessionIdentifier: self.previousSessionIdentifier
                 )
@@ -589,12 +589,27 @@ struct SSHKeyExchangeStateMachine {
 
 extension SSHKeyExchangeStateMachine {
     // For now this is a static list.
-    static let supportedKeyExchangeImplementations: [EllipticCurveKeyExchangeProtocol.Type] = [
-        EllipticCurveKeyExchange<P384.KeyAgreement.PrivateKey>.self,
-        EllipticCurveKeyExchange<P256.KeyAgreement.PrivateKey>.self,
-        EllipticCurveKeyExchange<P521.KeyAgreement.PrivateKey>.self,
-        EllipticCurveKeyExchange<Curve25519.KeyAgreement.PrivateKey>.self,
-    ]
+    static let supportedKeyExchangeImplementations: [EllipticCurveKeyExchangeProtocol.Type] = {
+        let classical: [EllipticCurveKeyExchangeProtocol.Type] = [
+            EllipticCurveKeyExchange<P384.KeyAgreement.PrivateKey>.self,
+            EllipticCurveKeyExchange<P256.KeyAgreement.PrivateKey>.self,
+            EllipticCurveKeyExchange<P521.KeyAgreement.PrivateKey>.self,
+            EllipticCurveKeyExchange<Curve25519.KeyAgreement.PrivateKey>.self,
+        ]
+        // Same check as MLKEM768X25519KeyExchange.swift (see the comment there)
+        #if !canImport(CryptoKit) || compiler(>=6.2)
+        if #available(macOS 26.0, iOS 26.0, watchOS 26.0, tvOS 26.0, macCatalyst 26.0, visionOS 26.0, *) {
+            // The post-quantum hybrid goes first. If the peer doesn't support
+            // it, we use the next algorithm on the client's list that both
+            // sides support.
+            return [MLKEM768X25519KeyExchange.self] + classical
+        } else {
+            return classical
+        }
+        #else
+        return classical
+        #endif
+    }()
 
     static let supportedKeyExchangeAlgorithms: [Substring] = supportedKeyExchangeImplementations.flatMap {
         $0.keyExchangeAlgorithmNames
