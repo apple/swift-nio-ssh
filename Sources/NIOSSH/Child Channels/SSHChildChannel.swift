@@ -696,8 +696,9 @@ extension SSHChildChannel {
 
     /// Delivers all pending flushed writes to the parent channel.
     private func deliverPendingWrites() {
-        while self.pendingWritesFromChannel.hasMark, self.writabilityManager.windowSpaceOnNetwork > 0,
-            var write = self.pendingWritesFromChannel.first
+        while self.pendingWritesFromChannel.hasMark,
+            var write = self.pendingWritesFromChannel.first,
+            self.writabilityManager.windowSpaceOnNetwork > 0 || write.0.isEOF
         {
             let maxWriteLength = min(self.writabilityManager.windowSpaceOnNetwork, Int(self.peerMaxMessageSize))
             let (actualWrite, excess) = write.0.trim(maxLength: maxWriteLength)
@@ -1212,6 +1213,13 @@ extension SSHChildChannel {
             // Ok, gotta trim.
             let prefix = SSHChannelData(type: channelData.type, data: channelData.data.slicePrefix(maxLength))
             return (trimmed: .data(prefix), excess: .data(channelData))
+        }
+
+        var isEOF: Bool {
+            if case .eof = self {
+                return true
+            }
+            return false
         }
     }
 }
