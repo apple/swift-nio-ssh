@@ -727,6 +727,134 @@ class EndToEndTests: XCTestCase {
         XCTAssertEqual(self.channel.activeServerChannels.count, 1)
     }
 
+    /// Opens a session channel and returns both ends, the client's recording what it reads.
+    private func openRecordedChannel(
+        _ harness: TestHarness = TestHarness()
+    ) throws -> (client: Channel, server: Channel, recorder: ChannelDataRecorder) {
+        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let clientChannel = try self.channel.createNewChannel()
+        let recorder = ChannelDataRecorder()
+        try clientChannel.pipeline.syncOperations.addHandler(recorder)
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        XCTAssertEqual(self.channel.activeServerChannels.count, 1)
+        return (clientChannel, self.channel.activeServerChannels[0], recorder)
+    }
+
+    /// Writes data, an exit status and a close on `channel`, and returns what became of each.
+    private func finishSession(on channel: Channel) -> NIOLoopBoundBox<[Result<Void, Error>?]> {
+        let results = NIOLoopBoundBox<[Result<Void, Error>?]>([nil, nil, nil], eventLoop: channel.eventLoop)
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(string: "the last of it"))))
+            .whenComplete { results.value[0] = $0 }
+        channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExitStatus(exitStatus: 0))
+            .whenComplete { results.value[1] = $0 }
+        channel.close().whenComplete { results.value[2] = $0 }
+        return results
+    }
+
+    /// RFC 4253 §7.1: while keys are exchanged only key exchange messages may be sent, so a
+    /// channel's messages wait for the new keys. They used to be refused instead: a server whose
+    /// session ended during a client's rekey lost its exit status and close, and the client hung.
+    func testChannelMessagesWaitForAClientInitiatedRekey() throws {
+        let (clientChannel, serverChannel, recorder) = try self.openRecordedChannel()
+
+        // The client starts a rekey; the server reads its KEXINIT and is now exchanging keys.
+        XCTAssertNoThrow(try self.channel.clientSSHHandler!._rekey())
+        self.channel.run()
+        let kexInit = try XCTUnwrap(try self.channel.client.readOutbound(as: IOData.self))
+        XCTAssertNoThrow(try self.channel.server.writeInbound(kexInit))
+
+        let results = self.finishSession(on: serverChannel)
+        self.channel.run()
+        XCTAssertNil(results.value[0], "held until the keys are exchanged, not refused")
+
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        for (index, result) in results.value.enumerated() {
+            XCTAssertNoThrow(try XCTUnwrap(result, "message \(index) was sent").get())
+        }
+        XCTAssertEqual(recorder.data, ["the last of it"])
+        XCTAssertEqual(recorder.exitStatuses, [0])
+        XCTAssertFalse(clientChannel.isActive, "the server's close reached the client")
+    }
+
+    func testChannelMessagesWaitForAServerInitiatedRekey() throws {
+        let (clientChannel, serverChannel, recorder) = try self.openRecordedChannel()
+
+        XCTAssertNoThrow(try self.channel.serverSSHHandler!._rekey())
+        let results = self.finishSession(on: serverChannel)
+        self.channel.run()
+        XCTAssertNil(results.value[0], "held until the keys are exchanged, not refused")
+
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        for (index, result) in results.value.enumerated() {
+            XCTAssertNoThrow(try XCTUnwrap(result, "message \(index) was sent").get())
+        }
+        XCTAssertEqual(recorder.data, ["the last of it"])
+        XCTAssertEqual(recorder.exitStatuses, [0])
+        XCTAssertFalse(clientChannel.isActive, "the server's close reached the client")
+    }
+
+    /// The client has the server's NEWKEYS but hasn't sent its own, as it is still checking the
+    /// host key: its new keys aren't in use yet, so its channel's messages still wait.
+    func testChannelMessagesWaitWhileTheRekeyedHostKeyIsChecked() throws {
+        final class ValidateLater: NIOSSHClientServerAuthenticationDelegate {
+            var calls = 0
+            var pending: EventLoopPromise<Void>?
+
+            func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
+                self.calls += 1
+                if self.calls == 1 {
+                    validationCompletePromise.succeed(())
+                } else {
+                    self.pending = validationCompletePromise
+                }
+            }
+        }
+        let validator = ValidateLater()
+        var harness = TestHarness()
+        harness.clientServerAuthDelegate = validator
+        let (clientChannel, serverChannel, _) = try self.openRecordedChannel(harness)
+        let serverRecorder = ChannelDataRecorder()
+        try serverChannel.pipeline.syncOperations.addHandler(serverRecorder)
+
+        XCTAssertNoThrow(try self.channel.clientSSHHandler!._rekey())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        let pending = try XCTUnwrap(validator.pending, "the rekey's host key is being checked")
+
+        let written = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: clientChannel.eventLoop)
+        clientChannel.writeAndFlush(
+            SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(string: "after the check")))
+        )
+        .whenComplete { written.value = $0 }
+        self.channel.run()
+        XCTAssertNil(written.value, "held until the client's new keys are in use, not refused")
+
+        pending.succeed(())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        XCTAssertNoThrow(try XCTUnwrap(written.value).get())
+        XCTAssertEqual(serverRecorder.data, ["after the check"])
+    }
+
+    func testMessagesHeldForARekeyFailWhenTheConnectionCloses() throws {
+        let (_, serverChannel, _) = try self.openRecordedChannel()
+
+        XCTAssertNoThrow(try self.channel.serverSSHHandler!._rekey())
+        let written = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: serverChannel.eventLoop)
+        serverChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(string: "never sent"))))
+            .whenComplete { written.value = $0 }
+        self.channel.run()
+        XCTAssertNil(written.value)
+
+        self.channel.server.close(promise: nil)
+        self.channel.run()
+        XCTAssertThrowsError(try XCTUnwrap(written.value).get())
+
+        // The server's KEXINIT was never delivered; discard it so the channels finish clean.
+        while try self.channel.server.readOutbound(as: IOData.self) != nil {}
+    }
+
     func testDelayedHostKeyValidation() throws {
         class DelayedValidationDelegate: NIOSSHClientServerAuthenticationDelegate {
             var validationCount = 0
@@ -1039,5 +1167,26 @@ class EndToEndTests: XCTestCase {
         XCTAssertThrowsError(try promise.futureResult.wait()) { error in
             XCTAssertEqual(error as? TestError, TestError.bang)
         }
+    }
+}
+
+/// Records what a child channel reads: its data, as strings, and the exit statuses it's sent.
+final class ChannelDataRecorder: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+
+    var data: [String] = []
+    var exitStatuses: [Int] = []
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        if case .byteBuffer(let buffer) = self.unwrapInboundIn(data).data {
+            self.data.append(String(buffer: buffer))
+        }
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let status = event as? SSHChannelRequestEvent.ExitStatus {
+            self.exitStatuses.append(status.exitStatus)
+        }
+        context.fireUserInboundEventTriggered(event)
     }
 }
