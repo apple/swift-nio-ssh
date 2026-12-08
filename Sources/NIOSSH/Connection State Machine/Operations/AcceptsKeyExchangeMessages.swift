@@ -53,6 +53,6 @@ extension AcceptsKeyExchangeMessages {
     mutating func receiveNewKeysMessage() throws {
         // Received a new keys message. Apply the encryption keys to the parser.
         let result = try self.keyExchangeStateMachine.handleNewKeys()
-        self.parser.addEncryption(result)
+        try self.parser.addEncryption(result)
     }
 }
