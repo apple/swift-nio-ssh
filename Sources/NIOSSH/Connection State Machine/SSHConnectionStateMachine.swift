@@ -1272,6 +1272,18 @@ extension SSHConnectionStateMachine {
         }
     }
 
+    /// Whether a key exchange after the first is under way and our new keys are not yet in use.
+    /// Until they are, only key exchange messages may be sent (RFC 4253 §7.1).
+    var isExchangingKeys: Bool {
+        switch self.state {
+        case .receivedKexInitWhenActive, .sentKexInitWhenActive, .rekeying, .rekeyingReceivedNewKeysState:
+            return true
+        case .idle, .sentVersion, .keyExchange, .receivedNewKeys, .sentNewKeys, .userAuthentication, .active,
+            .rekeyingSentNewKeysState, .receivedDisconnect, .sentDisconnect:
+            return false
+        }
+    }
+
     /// Testing only: the number of inbound bytes buffered in the packet parser, awaiting parsing.
     var __testOnly_inboundBufferedByteCount: Int {
         switch self.state {
