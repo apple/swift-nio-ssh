@@ -172,6 +172,11 @@ extension NIOSSHHandler: ChannelDuplexHandler {
         self.multiplexer?.parentChannelInactive()
     }
 
+    public func channelWritabilityChanged(context: ChannelHandlerContext) {
+        self.multiplexer?.parentChannelWritabilityChanged(newValue: context.channel.isWritable)
+        context.fireChannelWritabilityChanged()
+    }
+
     public func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         // Once inbound processing has failed the connection is unusable, so don't accumulate any more data.
         guard !self.inboundProcessingFailed else {
