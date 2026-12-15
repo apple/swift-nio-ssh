@@ -304,3 +304,48 @@ final class MACLengthChangesAfterNewKeysTestTransportProtection: MACLengthChangi
         [Self.tagLength, Self.tagLength, -1]
     }
 }
+
+// MARK: - Key exchange helpers
+
+/// Asserts that two ends of a key exchange agreed: same session ID, and each
+/// side's inbound keys equal the other's outbound keys.
+func assertKeyExchangeAgreed(
+    _ first: KeyExchangeResult,
+    _ second: KeyExchangeResult,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) {
+    XCTAssertEqual(first.sessionID, second.sessionID, file: file, line: line)
+    XCTAssertEqual(first.keys.initialInboundIV, second.keys.initialOutboundIV, file: file, line: line)
+    XCTAssertEqual(first.keys.initialOutboundIV, second.keys.initialInboundIV, file: file, line: line)
+    XCTAssertEqual(first.keys.inboundEncryptionKey, second.keys.outboundEncryptionKey, file: file, line: line)
+    XCTAssertEqual(first.keys.outboundEncryptionKey, second.keys.inboundEncryptionKey, file: file, line: line)
+    XCTAssertEqual(first.keys.inboundMACKey, second.keys.outboundMACKey, file: file, line: line)
+    XCTAssertEqual(first.keys.outboundMACKey, second.keys.inboundMACKey, file: file, line: line)
+}
+
+/// An SSH string (RFC 4251 section 5): a 4-byte big-endian length, then the bytes.
+func sshString(_ bytes: some Sequence<UInt8>) -> [UInt8] {
+    let body = Array(bytes)
+    var buffer = ByteBufferAllocator().buffer(capacity: 4 + body.count)
+    buffer.writeInteger(UInt32(body.count))
+    buffer.writeBytes(body)
+    return Array(buffer.readableBytesView)
+}
+
+/// Shorthands for the roles a key exchange test needs. These overload the
+/// `SSHConnectionRole` cases of the same name, which take a configuration.
+extension SSHConnectionRole {
+    static func server(_ hostKeys: [NIOSSHPrivateKey]) -> SSHConnectionRole {
+        .server(SSHServerConfiguration(hostKeys: hostKeys, userAuthDelegate: DenyAllServerAuthDelegate()))
+    }
+
+    static var client: SSHConnectionRole {
+        .client(
+            SSHClientConfiguration(
+                userAuthDelegate: ExplodingAuthDelegate(),
+                serverAuthDelegate: AcceptAllHostKeysDelegate()
+            )
+        )
+    }
+}
