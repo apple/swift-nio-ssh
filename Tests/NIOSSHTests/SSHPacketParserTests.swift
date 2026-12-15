@@ -340,99 +340,121 @@ final class SSHPacketParserTests: XCTestCase {
         XCTAssertThrowsError(try parser.nextPacket())
     }
 
-    // Check that the decrypted packet length (decryptLength) has an upper bound.
-    func testRejectsOversizedEncryptedLength() throws {
-        var parser = SSHPacketParser(isServer: false, allocator: ByteBufferAllocator())
-        self.feedVersion(to: &parser)
-
-        // addEncryption is allowed directly from the post-feedVersion .cleartextWaitingForLength state.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private func makeTestProtection(macBytes: Int? = nil) -> (TestTransportProtection, SymmetricKey) {
         let inboundEncryptionKey = SymmetricKey(size: .bits128)
-        let outboundEncryptionKey = inboundEncryptionKey
-        let inboundMACKey = SymmetricKey(size: .bits128)
-        let outboundMACKey = inboundMACKey
         let protection = TestTransportProtection(
             initialKeys: .init(
                 initialInboundIV: [],
                 initialOutboundIV: [],
                 inboundEncryptionKey: inboundEncryptionKey,
-                outboundEncryptionKey: outboundEncryptionKey,
-                inboundMACKey: inboundMACKey,
-                outboundMACKey: outboundMACKey
+                outboundEncryptionKey: inboundEncryptionKey,
+                inboundMACKey: SymmetricKey(size: .bits128),
+                outboundMACKey: SymmetricKey(size: .bits128)
             )
         )
-        parser.addEncryption(protection)
+        protection.macBytesOverride = macBytes
+        return (protection, inboundEncryptionKey)
+    }
 
-        // One 128-byte cipher block whose first 4 (big-endian) bytes decode to ~256 MB.
-        var plaintextBlock = ByteBufferAllocator().buffer(capacity: 128)
-        plaintextBlock.writeInteger(UInt32(0x1000_0000))  // packet length field
-        plaintextBlock.writeBytes([UInt8](repeating: 0, count: 124))  // padding
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private func feedTestProtectedFirstBlock(
+        length: UInt32,
+        maximumPacketSize: UInt32 = UInt32(Constants.defaultMaximumChannelPacketSize)
+    ) throws -> SSHMessage? {
+        var parser = SSHPacketParser(
+            isServer: false,
+            allocator: ByteBufferAllocator(),
+            maximumPacketSize: maximumPacketSize
+        )
+        self.feedVersion(to: &parser)
+        let (protection, inboundEncryptionKey) = self.makeTestProtection()
+        try parser.addEncryption(protection)
 
-        // Encrypt with the SAME inbound key bytes the protection decrypts with (XOR cipher is symmetric).
+        var plaintextBlock = ByteBufferAllocator().buffer(capacity: TestTransportProtection.cipherBlockSize)
+        plaintextBlock.writeInteger(length)
+        plaintextBlock.writeRepeatingByte(0, count: TestTransportProtection.cipherBlockSize - 4)
+        // The XOR cipher is symmetric, so encrypting with the inbound key is what the protection will decrypt.
         let keyBuffer = inboundEncryptionKey.withUnsafeBytes { ByteBuffer(bytes: $0) }
         var ciphertext = InsecureEncryptionAlgorithm.encrypt(key: keyBuffer, plaintext: plaintextBlock)
         parser.append(bytes: &ciphertext)
 
-        XCTAssertThrowsError(try parser.nextPacket())
+        return try parser.nextPacket()
     }
 
+    // Check that the decrypted packet length (decryptLength) has an upper bound.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testRejectsOversizedEncryptedLength() throws {
+        XCTAssertThrowsError(try self.feedTestProtectedFirstBlock(length: 256 * 1024 * 1024))
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
     func testEncryptedPacketCapTracksConfiguredMaximumPacketSize() throws {
-        func feedFirstBlock(maximumPacketSize: UInt32, injectedPacketSize: UInt32) throws -> SSHMessage? {
-            var parser = SSHPacketParser(
-                isServer: false,
-                allocator: ByteBufferAllocator(),
-                maximumPacketSize: maximumPacketSize
-            )
-            self.feedVersion(to: &parser)
-
-            let inboundEncryptionKey = SymmetricKey(size: .bits128)
-            let protection = TestTransportProtection(
-                initialKeys: .init(
-                    initialInboundIV: [],
-                    initialOutboundIV: [],
-                    inboundEncryptionKey: inboundEncryptionKey,
-                    outboundEncryptionKey: inboundEncryptionKey,
-                    inboundMACKey: SymmetricKey(size: .bits128),
-                    outboundMACKey: SymmetricKey(size: .bits128)
-                )
-            )
-            parser.addEncryption(protection)
-
-            // One cipher block whose first 4 (big-endian) bytes decode to `length`. We only feed the
-            // first block, so once the length is accepted the parser parks waiting for the body.
-            var plaintextBlock = ByteBufferAllocator().buffer(capacity: 128)
-            plaintextBlock.writeInteger(injectedPacketSize)
-            plaintextBlock.writeBytes([UInt8](repeating: 0, count: 124))
-            let keyBuffer = inboundEncryptionKey.withUnsafeBytes { ByteBuffer(bytes: $0) }
-            var ciphertext = InsecureEncryptionAlgorithm.encrypt(key: keyBuffer, plaintext: plaintextBlock)
-            parser.append(bytes: &ciphertext)
-
-            return try parser.nextPacket()
-        }
-
         // Setting the RFC minimum is a valid configuration.
         XCTAssertNoThrow(
-            try feedFirstBlock(
-                maximumPacketSize: UInt32(Constants.minimumChannelPacketSize),
-                injectedPacketSize: UInt32(Constants.minimumChannelPacketSize)
+            try self.feedTestProtectedFirstBlock(
+                length: UInt32(Constants.minimumChannelPacketSize),
+                maximumPacketSize: UInt32(Constants.minimumChannelPacketSize)
             )
         )
 
         // The default is greater than the minimum and a packet of its size is not accepted when using the minimum.
         XCTAssertGreaterThan(Constants.defaultMaximumChannelPacketSize, Constants.minimumChannelPacketSize)
         XCTAssertThrowsError(
-            try feedFirstBlock(
-                maximumPacketSize: UInt32(Constants.minimumChannelPacketSize),
-                injectedPacketSize: UInt32(Constants.defaultMaximumChannelPacketSize)
+            try self.feedTestProtectedFirstBlock(
+                length: UInt32(Constants.defaultMaximumChannelPacketSize),
+                maximumPacketSize: UInt32(Constants.minimumChannelPacketSize)
             )
         )
 
         // The default is also a valid configuration.
         XCTAssertNoThrow(
-            try feedFirstBlock(
-                maximumPacketSize: UInt32(Constants.defaultMaximumChannelPacketSize),
-                injectedPacketSize: UInt32(Constants.defaultMaximumChannelPacketSize)
+            try self.feedTestProtectedFirstBlock(
+                length: UInt32(Constants.defaultMaximumChannelPacketSize),
+                maximumPacketSize: UInt32(Constants.defaultMaximumChannelPacketSize)
             )
         )
+    }
+
+    // Transport protection schemes may be supplied by users, so the parser refuses to install one whose MAC length
+    // could make its packet length arithmetic overflow, and a refused scheme leaves the parser unchanged.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testAddEncryptionValidatesMACLength() throws {
+        for macBytes in [0, 16, 64] {
+            var parser = SSHPacketParser(isServer: false, allocator: ByteBufferAllocator())
+            self.feedVersion(to: &parser)
+            XCTAssertNoThrow(
+                try parser.addEncryption(self.makeTestProtection(macBytes: macBytes).0),
+                "macBytes \(macBytes)"
+            )
+        }
+
+        for macBytes in [65, -1, Int.max] {
+            var parser = SSHPacketParser(isServer: false, allocator: ByteBufferAllocator())
+            self.feedVersion(to: &parser)
+            XCTAssertThrowsError(
+                try parser.addEncryption(self.makeTestProtection(macBytes: macBytes).0),
+                "macBytes \(macBytes)"
+            ) { error in
+                XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure, "macBytes \(macBytes)")
+                let description = String(describing: error)
+                XCTAssertTrue(description.contains(TestTransportProtection.cipherName), description)
+                XCTAssertTrue(
+                    description.contains("MAC length of \(macBytes) bytes, outside the supported range 0...64"),
+                    description
+                )
+            }
+
+            var packet = ByteBufferAllocator().buffer(capacity: 64)
+            packet.writeSSHPacket(
+                message: .serviceRequest(.init(service: "ssh-userauth")),
+                lengthEncrypted: true,
+                blockSize: 8
+            )
+            parser.append(bytes: &packet)
+            XCTAssertEqual(try parser.nextPacket(), .serviceRequest(.init(service: "ssh-userauth")))
+            XCTAssertNoThrow(try parser.addEncryption(self.makeTestProtection().0), "macBytes \(macBytes)")
+        }
     }
 
     func testReadVersionWithExtraLinesOnClient() throws {
@@ -698,7 +720,7 @@ final class SSHPacketParserTests: XCTestCase {
                 outboundMACKey: outboundMACKey
             )
         )
-        parser.addEncryption(protection)
+        try parser.addEncryption(protection)
 
         part = allocator.buffer(capacity: 1024)
         part.writeSSHPacket(

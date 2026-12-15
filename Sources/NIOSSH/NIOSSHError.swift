@@ -94,6 +94,15 @@ extension NIOSSHError {
     )
 
     @inline(never)
+    internal static func unsupportedMACLength(cipherName: String, macBytes: Int) -> NIOSSHError {
+        NIOSSHError(
+            type: .keyExchangeNegotiationFailure,
+            diagnostics:
+                "transport protection \(cipherName) reports a MAC length of \(macBytes) bytes, outside the supported range 0...\(Constants.maximumMACLength)"
+        )
+    }
+
+    @inline(never)
     internal static func unsupportedVersion(_ version: String) -> NIOSSHError {
         NIOSSHError(
             type: .unsupportedVersion,

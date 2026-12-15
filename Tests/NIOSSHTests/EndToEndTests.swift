@@ -82,26 +82,34 @@ class BackToBackEmbeddedChannel {
     }
 
     func configureWithHarness(_ harness: TestHarness) throws {
+        var clientConfiguration = SSHClientConfiguration(
+            userAuthDelegate: harness.clientAuthDelegate,
+            serverAuthDelegate: harness.clientServerAuthDelegate,
+            globalRequestDelegate: harness.clientGlobalRequestDelegate,
+            transportProtectionSchemes: harness.clientTransportProtectionSchemes
+        )
+        if let maximumPacketSize = harness.clientMaximumPacketSize {
+            clientConfiguration.maximumPacketSize = maximumPacketSize
+        }
+
+        var serverConfiguration = SSHServerConfiguration(
+            hostKeys: harness.serverHostKeys,
+            userAuthDelegate: harness.serverAuthDelegate,
+            globalRequestDelegate: harness.serverGlobalRequestDelegate,
+            banner: harness.serverAuthBanner,
+            transportProtectionSchemes: harness.serverTransportProtectionSchemes
+        )
+        if let maximumPacketSize = harness.serverMaximumPacketSize {
+            serverConfiguration.maximumPacketSize = maximumPacketSize
+        }
+
         let clientHandler = NIOSSHHandler(
-            role: .client(
-                .init(
-                    userAuthDelegate: harness.clientAuthDelegate,
-                    serverAuthDelegate: harness.clientServerAuthDelegate,
-                    globalRequestDelegate: harness.clientGlobalRequestDelegate
-                )
-            ),
+            role: .client(clientConfiguration),
             allocator: self.client.allocator,
             inboundChildChannelInitializer: nil
         )
         let serverHandler = NIOSSHHandler(
-            role: .server(
-                .init(
-                    hostKeys: harness.serverHostKeys,
-                    userAuthDelegate: harness.serverAuthDelegate,
-                    globalRequestDelegate: harness.serverGlobalRequestDelegate,
-                    banner: harness.serverAuthBanner
-                )
-            ),
+            role: .server(serverConfiguration),
             allocator: self.server.allocator
         ) { channel, _ in
             self.activeServerChannels.append(channel)
@@ -153,6 +161,16 @@ struct TestHarness {
     var serverHostKeys: [NIOSSHPrivateKey] = [.init(ed25519Key: .init())]
 
     var serverAuthBanner: SSHServerConfiguration.UserAuthBanner?
+
+    var clientTransportProtectionSchemes: [NIOSSHTransportProtection.Type] =
+        Constants.bundledTransportProtectionSchemes
+
+    var serverTransportProtectionSchemes: [NIOSSHTransportProtection.Type] =
+        Constants.bundledTransportProtectionSchemes
+
+    var clientMaximumPacketSize: Int?
+
+    var serverMaximumPacketSize: Int?
 }
 
 final class UserEventExpecter: ChannelInboundHandler {
@@ -292,6 +310,178 @@ class EndToEndTests: XCTestCase {
         helper(SSHChannelRequestEvent.SignalRequest(signal: "USR1"))
         helper(ChannelSuccessEvent())
         helper(ChannelFailureEvent())
+    }
+
+    func testLargestMaximumPacketSizeConfiguration() throws {
+        var harness = TestHarness()
+        harness.clientMaximumPacketSize = 2_147_482_555
+        harness.serverMaximumPacketSize = 2_147_482_555
+        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let clientChannel = try self.channel.createNewChannel()
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        guard let serverChannel = self.channel.activeServerChannels.first else {
+            XCTFail("Server channel not created")
+            return
+        }
+
+        XCTAssertEqual(
+            try clientChannel.getOption(SSHChildChannelOptions.peerMaximumMessageLength).wait(),
+            2_147_482_555
+        )
+        XCTAssertEqual(
+            try serverChannel.getOption(SSHChildChannelOptions.peerMaximumMessageLength).wait(),
+            2_147_482_555
+        )
+
+        let clientReads = ReadRecordingHandler()
+        let serverReads = ReadRecordingHandler()
+        XCTAssertNoThrow(try clientChannel.pipeline.syncOperations.addHandler(clientReads))
+        XCTAssertNoThrow(try serverChannel.pipeline.syncOperations.addHandler(serverReads))
+
+        let clientPayload = ByteBuffer(repeating: 0x2A, count: 64 * 1024)
+        let serverPayload = ByteBuffer(repeating: 0x17, count: 64 * 1024)
+        clientChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(clientPayload)), promise: nil)
+        serverChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(serverPayload)), promise: nil)
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        XCTAssertEqual(serverReads.reads, [SSHChannelData(type: .channel, data: .byteBuffer(clientPayload))])
+        XCTAssertEqual(clientReads.reads, [SSHChannelData(type: .channel, data: .byteBuffer(serverPayload))])
+    }
+
+    // Regression test for GHSA-hvjh-mq85-8j4w. AES-GCM sends the packet length in the clear and it is read before
+    // the tag is checked, so a peer can claim any length. At the largest configurable maximum packet size, lengths
+    // near UInt32.max must be rejected rather than overflow when the MAC length is added.
+    func testForgedPacketLengthsAtLargestMaximumPacketSize() throws {
+        // Raising the ceiling would make the overflow reachable again.
+        XCTAssertEqual(Constants.maximumChannelPacketSize, 2_147_482_555)
+
+        // 2_147_483_579 is the maximum packet size plus 1024 bytes of framing headroom. Adding the largest supported
+        // MAC (64 bytes) and the 4-byte length field gives exactly Int32.max, so this holds on 32-bit platforms too.
+        let cases: [(length: UInt32, accepted: Bool)] = [(2_147_483_579, true), (2_147_483_580, false), (.max, false)]
+        for (length, accepted) in cases {
+            let channel = BackToBackEmbeddedChannel()
+            var harness = TestHarness()
+            harness.serverMaximumPacketSize = Int(Constants.maximumChannelPacketSize)
+            XCTAssertNoThrow(try channel.configureWithHarness(harness))
+            XCTAssertNoThrow(try channel.activate())
+            XCTAssertNoThrow(try channel.interactInMemory())
+
+            var firstBlock = ByteBuffer()
+            firstBlock.writeInteger(length)
+            firstBlock.writeRepeatingByte(0, count: 12)
+            if accepted {
+                XCTAssertNoThrow(try channel.server.writeInbound(firstBlock), "length \(length)")
+            } else {
+                XCTAssertThrowsError(try channel.server.writeInbound(firstBlock), "length \(length)") { error in
+                    XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation, "length \(length)")
+                }
+            }
+            XCTAssertNoThrow(try channel.finish(), "length \(length)")
+        }
+    }
+
+    // The schemes used here share TestTransportProtection's wire name, so one side can use them while the other
+    // uses a well-behaved scheme.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private func assertKeyExchangeFails(
+        clientSchemes: [NIOSSHTransportProtection.Type],
+        serverSchemes: [NIOSSHTransportProtection.Type],
+        onServer failsOnServer: Bool,
+        reportingMACLength macLength: Int,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let channel = BackToBackEmbeddedChannel()
+        var harness = TestHarness()
+        harness.clientTransportProtectionSchemes = clientSchemes
+        harness.serverTransportProtectionSchemes = serverSchemes
+        let clientErrors = ErrorLoggingHandler()
+        let serverErrors = ErrorLoggingHandler()
+        try channel.configureWithHarness(harness)
+        try channel.client.pipeline.syncOperations.addHandler(clientErrors)
+        try channel.server.pipeline.syncOperations.addHandler(serverErrors)
+        try channel.activate()
+
+        XCTAssertThrowsError(try channel.interactInMemory(), file: file, line: line)
+
+        let (failingSide, otherSide) = failsOnServer ? (serverErrors, clientErrors) : (clientErrors, serverErrors)
+        XCTAssertEqual(otherSide.errors.count, 0, file: file, line: line)
+        XCTAssertEqual(failingSide.errors.count, 1, file: file, line: line)
+        XCTAssertEqual(
+            (failingSide.errors.first as? NIOSSHError)?.type,
+            .keyExchangeNegotiationFailure,
+            file: file,
+            line: line
+        )
+        let description = failingSide.errors.first.map { String(describing: $0) } ?? ""
+        let expectedDiagnostic =
+            "transport protection \(TestTransportProtection.cipherName) reports a MAC length of \(macLength) "
+            + "bytes, outside the supported range 0...64"
+        XCTAssertTrue(description.contains(expectedDiagnostic), description, file: file, line: line)
+
+        // The failing side stopped mid-handshake, so the other side may have bytes it never got to deliver.
+        // Discard them; finish() then checks that nothing else is left and shuts the event loop down.
+        while try channel.client.readOutbound(as: IOData.self) != nil {}
+        while try channel.server.readOutbound(as: IOData.self) != nil {}
+        XCTAssertNoThrow(try channel.finish(), file: file, line: line)
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWithOversizedMACFailsConnection() throws {
+        try self.assertKeyExchangeFails(
+            clientSchemes: [OversizedMACTestTransportProtection.self],
+            serverSchemes: [TestTransportProtection.self],
+            onServer: false,
+            reportingMACLength: 65
+        )
+        try self.assertKeyExchangeFails(
+            clientSchemes: [TestTransportProtection.self],
+            serverSchemes: [OversizedMACTestTransportProtection.self],
+            onServer: true,
+            reportingMACLength: 65
+        )
+    }
+
+    // The key exchange validates the MAC length when it creates the scheme, and the packet parser checks it again
+    // when NEWKEYS arrives, so a scheme whose `macBytes` changes in between fails the connection there.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWhoseMACLengthChangesBeforeNewKeysFailsConnection() throws {
+        try self.assertKeyExchangeFails(
+            clientSchemes: [TestTransportProtection.self],
+            serverSchemes: [MACLengthChangesBeforeNewKeysTestTransportProtection.self],
+            onServer: true,
+            reportingMACLength: -1
+        )
+    }
+
+    // Once encryption is installed the packet parser uses the MAC length it validated, so later changes to
+    // `macBytes` have no effect.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWhoseMACLengthChangesAfterNewKeysKeepsWorking() throws {
+        var harness = TestHarness()
+        harness.clientTransportProtectionSchemes = [TestTransportProtection.self]
+        harness.serverTransportProtectionSchemes = [MACLengthChangesAfterNewKeysTestTransportProtection.self]
+        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let clientChannel = try self.channel.createNewChannel()
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        guard let serverChannel = self.channel.activeServerChannels.first else {
+            XCTFail("Server channel not created")
+            return
+        }
+
+        let serverReads = ReadRecordingHandler()
+        XCTAssertNoThrow(try serverChannel.pipeline.syncOperations.addHandler(serverReads))
+        let payload = ByteBuffer(repeating: 0x2A, count: 1024)
+        clientChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(payload)), promise: nil)
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        XCTAssertEqual(serverReads.reads, [SSHChannelData(type: .channel, data: .byteBuffer(payload))])
     }
 
     func testGlobalRequestWithDefaultDelegate() throws {

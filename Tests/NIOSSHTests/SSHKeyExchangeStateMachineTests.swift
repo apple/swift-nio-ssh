@@ -693,6 +693,64 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
+    // The scheme must be rejected before the key exchange changes state. If it had reached the keys-exchanged
+    // state, handleNewKeys() would succeed rather than report an unexpected message. NIOSSHHandler does not close
+    // the connection on error, so the state left behind matters.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWithOversizedMACIsRejectedWhenKeysAreExchanged() throws {
+        // OversizedMACTestTransportProtection has the same wire name as TestTransportProtection, so either side can
+        // use it while the other uses a well-behaved scheme.
+        for oversizedOnClient in [true, false] {
+            let allocator = ByteBufferAllocator()
+            let loop = EmbeddedEventLoop()
+            let oversized: [NIOSSHTransportProtection.Type] = [OversizedMACTestTransportProtection.self]
+            let wellBehaved: [NIOSSHTransportProtection.Type] = [TestTransportProtection.self]
+
+            var client = SSHKeyExchangeStateMachine(
+                allocator: allocator,
+                loop: loop,
+                role: .client(
+                    .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+                ),
+                remoteVersion: Constants.version,
+                protectionSchemes: oversizedOnClient ? oversized : wellBehaved,
+                previousSessionIdentifier: nil
+            )
+            var server = SSHKeyExchangeStateMachine(
+                allocator: allocator,
+                loop: loop,
+                role: .server(
+                    .init(hostKeys: [.init(ed25519Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())
+                ),
+                remoteVersion: Constants.version,
+                protectionSchemes: oversizedOnClient ? wellBehaved : oversized,
+                previousSessionIdentifier: nil
+            )
+
+            let serverMessage = server.createKeyExchangeMessage()
+            let clientMessage = client.createKeyExchangeMessage()
+            server.send(keyExchange: serverMessage)
+            client.send(keyExchange: clientMessage)
+            try self.assertGeneratesNoMessage(server.handle(keyExchange: clientMessage))
+            let ecdhInit = try assertGeneratesECDHKeyExchangeInit(client.handle(keyExchange: serverMessage))
+            client.send(keyExchangeInit: ecdhInit)
+            let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(server.handle(keyExchangeInit: ecdhInit))
+
+            if oversizedOnClient {
+                XCTAssertNoThrow(try server.send(keyExchangeReply: ecdhReply))
+                XCTAssertThrowsError(try client.handle(keyExchangeReply: ecdhReply)) { error in
+                    XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure)
+                }
+                self.assertUnexpectedMessage { try client.handleNewKeys() }
+            } else {
+                XCTAssertThrowsError(try server.send(keyExchangeReply: ecdhReply)) { error in
+                    XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure)
+                }
+                self.assertUnexpectedMessage { try server.handleNewKeys() }
+            }
+        }
+    }
+
     func testWeNegotiateTheClientsFirstPreference() throws {
         // Happy path key exchange test, but where the client would prefer AES128 and the server would prefer AES256.
         // We expect AES128, but the negotiation should be smooth.

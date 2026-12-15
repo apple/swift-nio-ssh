@@ -305,7 +305,7 @@ struct SSHKeyExchangeStateMachine {
 
                 self.state = .keysExchanged(
                     result: result,
-                    protection: try negotiated.negotiatedProtection.init(initialKeys: result.keys),
+                    protection: try negotiated.makeProtection(initialKeys: result.keys),
                     negotiated: negotiated
                 )
 
@@ -337,7 +337,7 @@ struct SSHKeyExchangeStateMachine {
             precondition(self.role.isServer, "Clients cannot enter key exchange init received")
             self.state = .keysExchanged(
                 result: result,
-                protection: try negotiated.negotiatedProtection.init(initialKeys: result.keys),
+                protection: try negotiated.makeProtection(initialKeys: result.keys),
                 negotiated: negotiated
             )
         case .idle, .keyExchangeSent, .keyExchangeReceived, .awaitingKeyExchangeInit,
@@ -613,6 +613,15 @@ extension SSHKeyExchangeStateMachine {
         var negotiatedHostKeyAlgorithm: Substring
 
         var negotiatedProtection: NIOSSHTransportProtection.Type
+
+        /// Creates the negotiated transport protection, rejecting it if the packet parser cannot support
+        /// it. Callers must do this before changing state, so that a rejected scheme leaves the key
+        /// exchange unchanged.
+        func makeProtection(initialKeys: NIOSSHSessionKeys) throws -> NIOSSHTransportProtection {
+            let protection = try self.negotiatedProtection.init(initialKeys: initialKeys)
+            _ = try protection.validatedMACLength()
+            return protection
+        }
 
         func negotiatedHostKey(_ keys: [NIOSSHPrivateKey]) -> NIOSSHPrivateKey {
             // This force-unwrap is safe: to fail to obtain it is a programming error, as we must have negotiated

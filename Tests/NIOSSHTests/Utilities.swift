@@ -119,8 +119,15 @@ class TestTransportProtection: NIOSSHTransportProtection {
         16
     }
 
+    static let tagLength = 32
+
+    /// Overrides the MAC length reported to the packet parser by ``macBytes``, to test the parser's
+    /// handling of a scheme's MAC length. The tag actually written and verified is always ``tagLength``
+    /// bytes, so this is only useful for tests that stop before a whole packet is decrypted.
+    var macBytesOverride: Int?
+
     var macBytes: Int {
-        32
+        self.macBytesOverride ?? Self.tagLength
     }
 
     var lengthEncrypted: Bool {
@@ -206,8 +213,8 @@ class TestTransportProtection: NIOSSHTransportProtection {
         }
 
         // First block is expected to be decoded by decodeFirstBlock
-        if source.readableBytes > self.macBytes {
-            guard let ciphertext = source.readSlice(length: source.readableBytes - 32),
+        if source.readableBytes > Self.tagLength {
+            guard let ciphertext = source.readSlice(length: source.readableBytes - Self.tagLength),
                 ciphertext.readableBytes > 0, ciphertext.readableBytes % Self.cipherBlockSize == 0
             else {
                 // The only way this fails is if the payload doesn't match this encryption scheme.
@@ -218,7 +225,7 @@ class TestTransportProtection: NIOSSHTransportProtection {
             plaintext.writeBuffer(&tail)
         }
 
-        guard let tagView = source.readSlice(length: 32)?.readableBytesView else {
+        guard let tagView = source.readSlice(length: Self.tagLength)?.readableBytesView else {
             throw NIOSSHError.invalidEncryptedPacketLength
         }
 
@@ -255,6 +262,45 @@ class TestTransportProtection: NIOSSHTransportProtection {
         // We now want to overwrite the portion of the bytebuffer that contains the plaintext with the ciphertext, and then append the tag.
         destination.setBytes(ciphertext.readableBytesView, at: packetLengthIndex)
         let tagLength = destination.writeBytes(hmac.finalize())
-        precondition(tagLength == self.macBytes, "Unexpected short tag")
+        precondition(tagLength == Self.tagLength, "Unexpected short tag")
+    }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+final class OversizedMACTestTransportProtection: TestTransportProtection {
+    override var macBytes: Int {
+        65
+    }
+}
+
+/// Reports successive values of ``macBytesSequence`` from `macBytes`, repeating the last one. The key exchange reads
+/// `macBytes` once when it creates the scheme, and the packet parser once more when NEWKEYS arrives, so this lets a
+/// test change the value at either point. The tag actually written and verified is always ``tagLength`` bytes.
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+class MACLengthChangingTestTransportProtection: TestTransportProtection {
+    class var macBytesSequence: [Int] {
+        [Self.tagLength]
+    }
+
+    private var macBytesReads = 0
+
+    override var macBytes: Int {
+        let sequence = Self.macBytesSequence
+        defer { self.macBytesReads += 1 }
+        return sequence[min(self.macBytesReads, sequence.count - 1)]
+    }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+final class MACLengthChangesBeforeNewKeysTestTransportProtection: MACLengthChangingTestTransportProtection {
+    override class var macBytesSequence: [Int] {
+        [Self.tagLength, -1]
+    }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+final class MACLengthChangesAfterNewKeysTestTransportProtection: MACLengthChangingTestTransportProtection {
+    override class var macBytesSequence: [Int] {
+        [Self.tagLength, Self.tagLength, -1]
     }
 }
