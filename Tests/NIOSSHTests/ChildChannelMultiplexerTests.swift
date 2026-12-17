@@ -1087,6 +1087,49 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         XCTAssertTrue(eofComplete.value)
     }
 
+    func testEOFIsNotBlockedByExhaustedWindow() throws {
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeSucceededFuture(())
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1, initialWindowSize: 5)
+            )
+        )
+
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(buffer)), promise: nil)
+
+        XCTAssertEqual(
+            harness.flushedMessages.last,
+            .channelData(.init(recipientChannel: 1, data: buffer))
+        )
+
+        let eofComplete = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        channel.close(mode: .output).whenSuccess {
+            eofComplete.value = true
+        }
+
+        XCTAssertTrue(eofComplete.value)
+        XCTAssertTrue(channel.isActive)
+        XCTAssertEqual(harness.flushedMessages.last, .channelEOF(.init(recipientChannel: 1)))
+    }
+
     func testWriteAfterEOFFails() throws {
         let readRecorder = ReadRecordingHandler()
         let harness = self.harnessForbiddingInboundChannels()
