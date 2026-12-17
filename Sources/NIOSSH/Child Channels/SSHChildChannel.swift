@@ -357,6 +357,11 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
 
         case .output:
+            guard !self.state.sentEOF else {
+                promise?.fail(ChannelError.outputClosed)
+                return
+            }
+
             // Closing output turns into sending a frame.
             // This message needs to be buffered with the outbound I/O. It also counts as a flush (because
             // closing is normally not something that can be flushed).

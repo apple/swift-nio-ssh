@@ -1087,7 +1087,7 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         XCTAssertTrue(eofComplete.value)
     }
 
-    func testWriteAfterEOFFails() throws {
+    func testWriteAndDuplicateOutputCloseFailAfterEOF() throws {
         let readRecorder = ReadRecordingHandler()
         let harness = self.harnessForbiddingInboundChannels()
         defer {
@@ -1117,6 +1117,12 @@ final class ChildChannelMultiplexerTests: XCTestCase {
 
         // Write EOF.
         XCTAssertNoThrow(try channel.close(mode: .output).wait())
+        XCTAssertTrue(channel.isActive)
+
+        // Closing output again fails without closing the channel's input.
+        XCTAssertThrowsError(try channel.close(mode: .output).wait()) { error in
+            XCTAssertEqual(error as? ChannelError, .outputClosed)
+        }
         XCTAssertTrue(channel.isActive)
 
         // Now write some data. This fails immediately.
