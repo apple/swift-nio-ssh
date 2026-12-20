@@ -304,3 +304,51 @@ final class MACLengthChangesAfterNewKeysTestTransportProtection: MACLengthChangi
         [Self.tagLength, Self.tagLength, -1]
     }
 }
+
+/// Records the lifecycle events a handler sees and forwards them. Recorders that share a `Log` record into it in
+/// the order the events happen, each entry prefixed with the recorder's name.
+final class LifecycleEventRecorder: ChannelInboundHandler {
+    typealias InboundIn = Any
+
+    final class Log {
+        fileprivate(set) var events: [String] = []
+    }
+
+    let log: Log
+    private let name: String?
+    private(set) var errors: [Error] = []
+
+    var events: [String] {
+        self.log.events
+    }
+
+    init(name: String? = nil, log: Log = Log()) {
+        self.name = name
+        self.log = log
+    }
+
+    private func record(_ event: String) {
+        self.log.events.append(self.name.map { "\($0) \(event)" } ?? event)
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        self.record("active")
+        context.fireChannelActive()
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        self.record("inactive")
+        context.fireChannelInactive()
+    }
+
+    func channelUnregistered(context: ChannelHandlerContext) {
+        self.record("unregistered")
+        context.fireChannelUnregistered()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        self.record("errorCaught")
+        self.errors.append(error)
+        context.fireErrorCaught(error)
+    }
+}

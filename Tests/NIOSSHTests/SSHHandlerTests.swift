@@ -220,4 +220,47 @@ class SSHHandlerTests: XCTestCase {
 
         self.assertFurtherInboundDataIsDropped(channel, handler: handler, recorder: recorder)
     }
+
+    func testChannelInactiveIsForwardedOnClient() throws {
+        let recorder = LifecycleEventRecorder()
+        let channel = EmbeddedChannel()
+        let handler = NIOSSHHandler(
+            role: .client(
+                .init(userAuthDelegate: InfinitePasswordDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
+            allocator: channel.allocator,
+            inboundChildChannelInitializer: nil
+        )
+        try channel.pipeline.syncOperations.addHandlers([handler, recorder])
+        _ = try channel.connect(to: .init(unixDomainSocketPath: "/fake"))
+        XCTAssertNotNil(try channel.readOutbound(as: IOData.self))
+        XCTAssertEqual(recorder.events, ["active"])
+
+        XCTAssertNoThrow(try channel.close().wait())
+        channel.embeddedEventLoop.run()
+        XCTAssertEqual(recorder.events, ["active", "inactive", "unregistered"])
+    }
+
+    func testChannelInactiveIsForwardedOnServer() throws {
+        let recorder = LifecycleEventRecorder()
+        let (channel, _) = try self.makeServerChannel(after: [recorder])
+        XCTAssertEqual(recorder.events, ["active"])
+
+        XCTAssertNoThrow(try channel.close().wait())
+        channel.embeddedEventLoop.run()
+        XCTAssertEqual(recorder.events, ["active", "inactive", "unregistered"])
+    }
+
+    func testChannelInactiveIsForwardedWhenThePipelineClosesOnError() throws {
+        let recorder = LifecycleEventRecorder()
+        let (channel, _) = try self.makeServerChannel(after: [recorder, ErrorRecordingHandler()])
+
+        var banner = channel.allocator.buffer(string: "SSH-")
+        banner.writeRepeatingByte(UInt8(ascii: "A"), count: SSHPacketParser.maximumBannerLineLength)
+        XCTAssertNoThrow(try channel.writeInbound(banner))
+        channel.embeddedEventLoop.run()
+
+        XCTAssertFalse(channel.isActive)
+        XCTAssertEqual(recorder.events, ["active", "errorCaught", "inactive", "unregistered"])
+    }
 }
