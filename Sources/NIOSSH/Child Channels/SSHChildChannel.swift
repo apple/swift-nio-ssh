@@ -344,8 +344,9 @@ extension SSHChildChannel: Channel, ChannelCore {
 
     private func _actuallyClose0(error: Error, mode: CloseMode, promise: EventLoopPromise<Void>?) {
         // If the stream is already closed, we can fail this early and abort processing. If it's not, we need to emit a
-        // SSH_MSG_CHANNEL_CLOSE.
-        guard !self.state.isClosed else {
+        // SSH_MSG_CHANNEL_CLOSE. After an error the channel is torn down before the stream is closed, so check
+        // didClose as well.
+        guard !self.state.isClosed, !self.didClose else {
             promise?.fail(ChannelError.alreadyClosed)
             return
         }
@@ -357,6 +358,12 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
 
         case .output:
+            // sentEOF is also true once CHANNEL_CLOSE has been sent, so this covers close() too.
+            guard !self.state.sentEOF else {
+                promise?.fail(ChannelError.outputClosed)
+                return
+            }
+
             // Closing output turns into sending a frame.
             // This message needs to be buffered with the outbound I/O. It also counts as a flush (because
             // closing is normally not something that can be flushed).
@@ -724,8 +731,13 @@ extension SSHChildChannel {
 
     /// Fails all pending writes with the given error.
     private func failPendingWrites(error: Error) {
+        // Take the writes off the queue before failing them, so a flush from a promise callback can't send the rest.
         while self.pendingWritesFromChannel.count > 0 {
-            self.pendingWritesFromChannel.removeFirst().1?.fail(error)
+            let writes = self.pendingWritesFromChannel
+            self.pendingWritesFromChannel = MarkedCircularBuffer(initialCapacity: 8)
+            for write in writes {
+                write.1?.fail(error)
+            }
         }
     }
 }
@@ -989,6 +1001,10 @@ extension SSHChildChannel {
         // If we didn't throw, this must be acceptable to process.
         if self.state.isClosed {
             self.closedCleanly()
+        } else {
+            // Nothing more can be sent, so fail anything still queued. This runs after the state change, so a
+            // close() or write() from a failed write's callback sees that CHANNEL_CLOSE has been sent.
+            self.failPendingWrites(error: ChannelError.ioOnClosedChannel)
         }
     }
 
