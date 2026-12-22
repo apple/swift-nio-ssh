@@ -18,37 +18,41 @@ import NIOCore
 public enum SSHChannelRequestEvent: Sendable {
     /// A request for the peer to allocate a pseudo-terminal.
     public struct PseudoTerminalRequest: Hashable, Sendable {
-        /// Whether a reply to this PTY request is desired.
+        /// A Boolean value that indicates whether the sender wants a reply to this PTY request.
         public var wantReply: Bool
 
-        /// The value of the TERM environment variable, e.g. "vt100"
+        /// The value of the `TERM` environment variable, such as “vt100”.
         public var term: String
 
-        /// The desired width of the terminal in characters. This overrides
-        /// the pixel width when this value is non-zero.
+        /// The desired terminal width in characters.
+        ///
+        /// Overrides ``terminalPixelWidth`` when nonzero.
         public var terminalCharacterWidth: Int {
             Int(self._terminalCharacterWidth)
         }
 
-        /// The desired height of the terminal in rows. This overrides the pixel height
-        /// when this value is non-zero.
+        /// The desired terminal height in rows.
+        ///
+        /// Overrides ``terminalPixelHeight`` when nonzero.
         public var terminalRowHeight: Int {
             Int(self._terminalRowHeight)
         }
 
-        /// The desired width of the terminal in pixels. This is overriden by the character
-        /// width if that value is non-zero.
+        /// The desired terminal width in pixels.
+        ///
+        /// ``terminalCharacterWidth`` overrides this value when nonzero.
         public var terminalPixelWidth: Int {
             Int(self._terminalPixelWidth)
         }
 
-        /// The desired height of the terminal in pixels. This is overridden by the row
-        /// height if that value is non-zero.
+        /// The desired terminal height in pixels.
+        ///
+        /// ``terminalRowHeight`` overrides this value when nonzero.
         public var terminalPixelHeight: Int {
             Int(self._terminalPixelHeight)
         }
 
-        /// The posix terminal modes.
+        /// The POSIX terminal modes.
         public var terminalModes: SSHTerminalModes
 
         fileprivate var _terminalCharacterWidth: UInt32
@@ -98,15 +102,15 @@ public enum SSHChannelRequestEvent: Sendable {
         }
     }
 
-    /// An ``EnvironmentRequest`` communicates a single environment variable the peer wants set.
+    /// A request that communicates a single environment variable for the peer to set.
     public struct EnvironmentRequest: Hashable, Sendable {
         /// The name of the environment variable.
         public var name: String
 
-        /// The value of the environment variable
+        /// The value of the environment variable.
         public var value: String
 
-        /// Whether this request should be replied to.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool
 
         public init(wantReply: Bool, name: String, value: String) {
@@ -118,7 +122,7 @@ public enum SSHChannelRequestEvent: Sendable {
 
     /// A request for this session to invoke a shell.
     public struct ShellRequest: Hashable, Sendable {
-        /// Whether this request should be replied to.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool
 
         public init(wantReply: Bool) {
@@ -126,12 +130,12 @@ public enum SSHChannelRequestEvent: Sendable {
         }
     }
 
-    /// A request for this session to exec a command.
+    /// A request for this session to run a command.
     public struct ExecRequest: Hashable, Sendable {
-        /// The command to exec.
+        /// The command to run.
         public var command: String
 
-        /// Whether this request should be replied to.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool
 
         public init(command: String, wantReply: Bool) {
@@ -140,9 +144,9 @@ public enum SSHChannelRequestEvent: Sendable {
         }
     }
 
-    /// The command has exited with the given exit status.
+    /// An event indicating that the remote command exited with a status code.
     public struct ExitStatus: Hashable, Sendable {
-        /// Whether this request should be replied to.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool {
             false
         }
@@ -168,14 +172,14 @@ public enum SSHChannelRequestEvent: Sendable {
         }
     }
 
-    /// A command has terminated in response to a signal.
+    /// An event indicating that a signal terminated the remote command.
     public struct ExitSignal: Hashable, Sendable {
-        /// Whether this request should be replied to.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool {
             false
         }
 
-        /// The name of the signal, without the "SIG" prefix, e.g. "USR1".
+        /// The signal name without the “SIG” prefix, for example “USR1”.
         public var signalName: String
 
         /// The error message associated with the signal.
@@ -184,7 +188,7 @@ public enum SSHChannelRequestEvent: Sendable {
         /// The language tag.
         public var language: String
 
-        /// Whether the command dumped a core file.
+        /// A Boolean value that indicates whether the command dumped a core file.
         public var dumpedCore: Bool
 
         public init(signalName: String, errorMessage: String, language: String, dumpedCore: Bool) {
@@ -197,7 +201,7 @@ public enum SSHChannelRequestEvent: Sendable {
 
     /// A request for this session to invoke a specific subsystem.
     public struct SubsystemRequest: Hashable, Sendable {
-        /// Whether this request wants a reply.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool
 
         /// The name of the subsystem to invoke.
@@ -209,35 +213,39 @@ public enum SSHChannelRequestEvent: Sendable {
         }
     }
 
-    /// A notification that the user has changed the size of the window.
+    /// A notification that the terminal window size changed.
     ///
-    /// Only useful if a pseudo-terminal has been allocated.
+    /// Applies only when a pseudo-terminal is allocated.
     public struct WindowChangeRequest: Hashable, Sendable {
-        /// Whether a reply to this window change request is desired.
+        /// A Boolean value that indicates whether the sender wants a reply to this window change request.
         public var wantReply: Bool {
             false
         }
 
-        /// The desired width of the terminal in characters. This overrides
-        /// the pixel width when this value is non-zero.
+        /// The desired terminal width in characters.
+        ///
+        /// Overrides ``terminalPixelWidth`` when nonzero.
         public var terminalCharacterWidth: Int {
             Int(self._terminalCharacterWidth)
         }
 
-        /// The desired height of the terminal in rows. This overrides the pixel height
-        /// when this value is non-zero.
+        /// The desired terminal height in rows.
+        ///
+        /// Overrides ``terminalPixelHeight`` when nonzero.
         public var terminalRowHeight: Int {
             Int(self._terminalRowHeight)
         }
 
-        /// The desired width of the terminal in pixels. This is overriden by the character
-        /// width if that value is non-zero.
+        /// The desired terminal width in pixels.
+        ///
+        /// ``terminalCharacterWidth`` overrides this value when nonzero.
         public var terminalPixelWidth: Int {
             Int(self._terminalPixelWidth)
         }
 
-        /// The desired height of the terminal in pixels. This is overridden by the row
-        /// height if that value is non-zero.
+        /// The desired terminal height in pixels.
+        ///
+        /// ``terminalRowHeight`` overrides this value when nonzero.
         public var terminalPixelHeight: Int {
             Int(self._terminalPixelHeight)
         }
@@ -277,17 +285,17 @@ public enum SSHChannelRequestEvent: Sendable {
         }
     }
 
-    /// A request to allow flow control to be managed at the client.
+    /// A request allowing the client to manage local flow control.
     ///
-    /// This is sent by the server. If "client can do" is true, the client may do flow control with
-    /// ctrl+s and ctrl+q.
+    /// The server sends this request. When ``clientCanDo`` is `true`, the client can perform flow
+    /// control with Control-S and Control-Q.
     public struct LocalFlowControlRequest: Hashable, Sendable {
-        /// Whether a reply to this request is desired.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool {
             false
         }
 
-        /// Whether the client is allowed to use local flow control.
+        /// A Boolean value that indicates whether the client can use local flow control.
         public var clientCanDo: Bool
 
         public init(clientCanDo: Bool) {
@@ -295,14 +303,14 @@ public enum SSHChannelRequestEvent: Sendable {
         }
     }
 
-    /// Delivers a signal to the remote process.
+    /// A request that delivers a signal to the remote process.
     public struct SignalRequest: Hashable, Sendable {
-        /// Whether a reply to this request is desired.
+        /// A Boolean value that indicates whether the sender wants a reply to this request.
         public var wantReply: Bool {
             false
         }
 
-        /// The name of the signal (without the "SIG" prefix), e.g. "USR1".
+        /// The signal name without the “SIG” prefix, for example “USR1”.
         public var signal: String
 
         public init(signal: String) {
@@ -312,9 +320,9 @@ public enum SSHChannelRequestEvent: Sendable {
 }
 
 extension SSHChannelRequestEvent {
-    /// Constructs a channel request event and wraps it up in an Any.
+    /// Constructs a channel request event from an SSH channel request message.
     ///
-    /// This is usually used just prior to firing this into the pipeline.
+    /// Used before firing the event into the channel pipeline.
     internal static func fromMessage(_ message: SSHMessage.ChannelRequestMessage) -> (any Sendable)? {
         switch message.type {
         case .env(let name, let value):
@@ -356,12 +364,12 @@ extension SSHChannelRequestEvent {
     }
 }
 
-/// A channel success message was received in reply to a channel request.
+/// An event indicating that a channel success reply arrived for a channel request.
 public struct ChannelSuccessEvent: Hashable, Sendable {
     public init() {}
 }
 
-/// A channel failure message was received in reply to a channel request.
+/// An event indicating that a channel failure reply arrived for a channel request.
 public struct ChannelFailureEvent: Hashable, Sendable {
     public init() {}
 }

@@ -19,20 +19,17 @@ import NIOFoundationCompat
 
 /// An SSH public key.
 ///
-/// This object identifies a single SSH server or user. It is used as part of the SSH handshake and key exchange process,
-/// is presented to clients that want to validate that they are communicating with the appropriate server, and is also used
-/// to validate users.
-///
-/// This key is not capable of signing, only verifying.
+/// Identifies a single SSH server or user during the SSH handshake, key exchange, and user
+/// authentication. This key can only verify signatures; it can't sign data.
 public struct NIOSSHPublicKey: Sendable, Hashable {
-    /// The actual key structure used to perform the key operations.
+    /// The actual key structure used to perform key operations.
     internal var backingKey: BackingKey
 
     internal init(backingKey: BackingKey) {
         self.backingKey = backingKey
     }
 
-    /// Create a ``NIOSSHPublicKey`` from the OpenSSH public key string.
+    /// Creates a public key from an OpenSSH public key string.
     public init(openSSHPublicKey: String) throws {
         // The OpenSSH public key format is like this: "algorithm-id base64-encoded-key comments"
         //
@@ -59,10 +56,10 @@ public struct NIOSSHPublicKey: Sendable, Hashable {
         self = key
     }
 
-    /// Encapsulate a ``NIOSSHCertifiedPublicKey`` in a ``NIOSSHPublicKey``.
+    /// Creates a public key wrapping a certified public key.
     ///
-    /// This initializer can be used to "wrap" a ``NIOSSHCertifiedPublicKey`` into the interface of ``NIOSSHPublicKey``.
-    /// It is typically used in cases where the fact that the key is certified is not relevant.
+    /// Wraps a ``NIOSSHCertifiedPublicKey`` in the ``NIOSSHPublicKey`` interface for contexts that
+    /// don't need to inspect certificate metadata.
     public init(_ certifiedKey: NIOSSHCertifiedPublicKey) {
         self.backingKey = .certified(certifiedKey)
     }
@@ -457,7 +454,9 @@ extension ByteBuffer {
 }
 
 extension String {
-    /// Takes a NIOSSHPublicKey and turns it into OpenSSH public key string in the format of "algorithm-id base64-encoded-key"
+    /// Creates an OpenSSH-formatted public key string from an SSH public key.
+    ///
+    /// Formats `openSSHPublicKey` as `algorithm-id base64-encoded-key`.
     public init(openSSHPublicKey: NIOSSHPublicKey) {
         var buffer = ByteBuffer()
         buffer.writeSSHHostKey(openSSHPublicKey)

@@ -14,26 +14,25 @@
 
 import NIOCore
 
-/// A ``NIOSSHServerUserAuthenticationDelegate`` is an object that can authorize users.
+/// A delegate that authorizes SSH clients on a server.
 ///
-/// This protocol defines the interface that will be used by the user authentication state
-/// machine to move forward with challenges. Implementers of this protocol are free to take
-/// time to actually get responses: for example, in many cases it may be necessary to read files
-/// from disk. This is enabled by allowing implementers to satisfy a promise, rather than
-/// requiring that they synchronously provide a response.
+/// The user authentication state machine uses ``NIOSSHServerUserAuthenticationDelegate`` to
+/// evaluate authentication challenges. Because you respond by completing an `EventLoopPromise`,
+/// your implementation can perform asynchronous work --- such as reading files from disk ---
+/// rather than responding synchronously.
 ///
-/// Implementers should be aware that multiple authentication requests may be in flight at once:
-/// they must be responded to in order. It is up to implementers to meet this requirement, it is
-/// not enforced by the implementation.
+/// Multiple authentication requests can be in flight at once, and your implementation must respond
+/// to them in order. SwiftNIO SSH doesn't enforce this ordering automatically.
 public protocol NIOSSHServerUserAuthenticationDelegate {
-    /// The authentication methods this delegate is willing to receive.
+    /// The authentication methods this delegate accepts.
     var supportedAuthenticationMethods: NIOSSHAvailableUserAuthenticationMethods { get }
 
-    /// A user authentication request has been received.
+    /// Evaluates a received user authentication request.
     ///
-    /// - parameters:
-    ///     - request: The received user authentication request
-    ///     - responsePromise: An `EventLoopPromise` that must be completed with the outcome of the user auth attempt.
+    /// - Parameters:
+    ///   - request: The received user authentication request.
+    ///   - responsePromise: An `EventLoopPromise` to complete with the outcome of the authentication
+    ///     attempt.
     func requestReceived(
         request: NIOSSHUserAuthenticationRequest,
         responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>

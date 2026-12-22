@@ -14,15 +14,10 @@
 
 import NIOCore
 
-/// A `ChannelDuplexHandler` that implements the SSH protocol.
+/// A channel duplex handler that implements the SSH protocol.
 ///
-/// SSH is a protocol originally designed to negotiate a secure transportation channel over
-/// which a login shell can be run. This allows users to remotely log in to machines and
-/// administrate them over the network securely.
-///
-/// However, in addition to the ability to open a remote shell, SSH supports a number of
-/// other usage models, including port forwarding. It is also able to construct somewhat
-/// arbitrary secure multiplexed channels.
+/// This `ChannelDuplexHandler` negotiates a secure transport channel over which you can run a
+/// login shell, forward ports, or open arbitrary secure multiplexed channels.
 public final class NIOSSHHandler {
     internal var channel: Channel? {
         self.context.map { $0.channel }
@@ -37,7 +32,7 @@ public final class NIOSSHHandler {
     /// handler is added to a channel.
     private var outboundFrameBuffer: ByteBuffer
 
-    /// Whether there's a pending unflushed write.
+    /// A Boolean value that indicates whether there's a pending unflushed write.
     private var pendingWrite: Bool
 
     private var context: ChannelHandlerContext?
@@ -68,12 +63,13 @@ public final class NIOSSHHandler {
 
     private var pendingGlobalRequestResponses: CircularBuffer<PendingGlobalRequestResponse?>
 
-    /// Construct a new ``NIOSSHHandler``.
+    /// Creates an SSH protocol handler.
     ///
-    /// - parameters:
-    ///     - role: The role of this channel in the connection, client or server.
-    ///     - allocator: An allocator for `ByteBuffer`s
-    ///     - inboundChildChannelInitializer: A callback that will be invoked whenever the remote peer attempts to construct a new SSH channel in a connection.
+    /// - Parameters:
+    ///   - role: The role of this channel in the connection (client or server).
+    ///   - allocator: A `ByteBufferAllocator` for allocating buffers.
+    ///   - inboundChildChannelInitializer: A callback that runs whenever the remote peer creates a
+    ///     new SSH channel in the connection.
     public init(
         role: SSHConnectionRole,
         allocator: ByteBufferAllocator,
@@ -278,14 +274,15 @@ extension NIOSSHHandler: ChannelDuplexHandler {
 // MARK: Create a child channel
 
 extension NIOSSHHandler {
-    /// Creates an SSH channel.
+    /// Creates an SSH child channel.
     ///
-    /// This function is **not** thread-safe: it may only be called from on the channel.
+    /// > Important: This method isn't thread-safe; call it only on the channel's event loop.
     ///
-    /// - parameters:
-    ///     - promise: An `EventLoopPromise` that will be fulfilled with the channel when it becomes active.
-    ///     - channelType: The type of the channel to create. Defaults to ``SSHChannelType/session`` for running remote processes.
-    ///     - channelInitializer: A callback that will be invoked to initialize the channel.
+    /// - Parameters:
+    ///   - promise: An `EventLoopPromise` that fulfills with the channel when it becomes active.
+    ///   - channelType: The type of channel to create. Defaults to ``SSHChannelType/session`` for
+    ///     running remote processes.
+    ///   - channelInitializer: A callback that initializes the channel.
     public func createChannel(
         _ promise: EventLoopPromise<Channel>? = nil,
         channelType: SSHChannelType = .session,
@@ -318,14 +315,14 @@ extension NIOSSHHandler {
 // MARK: Create a global request
 
 extension NIOSSHHandler {
-    /// Send a TCP forwarding request, either to initiate or cancel remote TCP forwarding.
+    /// Sends a TCP forwarding request to start or cancel remote TCP forwarding.
     ///
-    /// This function is **not** thread-safe: it may only be called from on the channel.
+    /// > Important: This method isn't thread-safe; call it only on the channel's event loop.
     ///
-    /// - parameters:
-    ///     - request: The request to send.
-    ///     - promise: An `EventLoopPromise` that will be fulfilled when the request is accepted. Will error
-    ///         if the request was rejected or could not be sent.
+    /// - Parameters:
+    ///   - request: The request to send.
+    ///   - promise: An `EventLoopPromise` that fulfills when the peer accepts the request, or fails
+    ///     if the peer rejects it or the handler can't send it.
     public func sendTCPForwardingRequest(
         _ request: GlobalRequest.TCPForwardingRequest,
         promise: EventLoopPromise<GlobalRequest.TCPForwardingResponse?>? = nil
@@ -335,9 +332,11 @@ extension NIOSSHHandler {
         self.sendGlobalRequestsIfPossible()
     }
 
-    /// Sends a global request of any kind. This is commonly used for TCP forwarding requests, but can be used to extend the protocol.
+    /// Sends a global request of any kind.
     ///
-    /// This function is **not** thread-safe: it may only be called from on the channel.
+    /// Use this method for TCP forwarding requests or protocol extensions.
+    ///
+    /// > Important: This method isn't thread-safe; call it only on the channel's event loop.
     func sendGlobalRequestMessage(
         _ message: SSHMessage.GlobalRequestMessage,
         promise: EventLoopPromise<ByteBuffer?>? = nil

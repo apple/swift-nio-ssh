@@ -14,11 +14,11 @@
 
 import NIOCore
 
-/// ``SSHChannelData`` is the data type that is passed around in `SSHChildChannel` objects.
+/// The data type passed through SSH child channels.
 ///
-/// This is the baseline kind of data available for `SSHChildChannel` objects. It encapsulates
-/// the difference between `SSH_MSG_CHANNEL_DATA` and `SSH_MSG_CHANNEL_EXTENDED_DATA` by storing
-/// them both in a single data type that marks this difference.
+/// ``SSHChannelData`` is the baseline data type for `SSHChildChannel` instances. It represents
+/// both `SSH_MSG_CHANNEL_DATA` and `SSH_MSG_CHANNEL_EXTENDED_DATA` in a single structure that
+/// records the distinction through ``type``.
 public struct SSHChannelData {
     /// The type of this data.
     public var type: DataType
@@ -37,18 +37,20 @@ extension SSHChannelData: Equatable {}
 extension SSHChannelData: Sendable {}
 
 extension SSHChannelData {
-    /// The type of this channel data. Regular ``SSHChannelData/DataType/channel`` data is the standard type of data on an `SSHChannel`,
-    /// but extended data types (such as ``SSHChannelData/DataType/stdErr``) are available as well.
+    /// The kind of data carried in an SSH channel data payload.
+    ///
+    /// Regular ``SSHChannelData/DataType/channel`` data carries standard channel traffic, while
+    /// extended data types such as ``SSHChannelData/DataType/stdErr`` carry auxiliary streams.
     public struct DataType {
         internal var _baseType: UInt32
 
         /// Regular channel data.
         public static let channel = DataType(_baseType: 0)
 
-        /// Extended data associated with stderr.
+        /// Extended data associated with standard error.
         public static let stdErr = DataType(_baseType: 1)
 
-        /// Construct an ``SSHChannelData`` for an unknown type of extended data.
+        /// Creates a channel data type for a custom extended data code.
         public init(extended: Int) {
             precondition(extended != 0)
             self._baseType = UInt32(extended)

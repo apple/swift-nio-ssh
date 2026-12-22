@@ -12,18 +12,17 @@
 //
 //===----------------------------------------------------------------------===//
 
-/// An error thrown by NIOSSH.
+/// An error that SwiftNIO SSH throws.
 ///
-/// For extensibility purposes, ``NIOSSHError``s are composed of two parts. The first part is an
-/// error type. This is like an enum, but extensible, and identifies the kind of error programmatically.
-/// The second part is some opaque diagnostic data. This is not visible to your code, but is used to
-/// help provide extra information for diagnostic purposes when logging this error.
+/// For extensibility, each ``NIOSSHError`` consists of two parts: an error type (an extensible,
+/// enum-like value identifying the kind of error programmatically) and opaque diagnostic data that
+/// isn't visible to your code but provides extra detail when logging the error.
 ///
-/// Note that due to this construction ``NIOSSHError`` is not equatable: only the ``NIOSSHError/type`` is. This is deliberate,
-/// as it is possible two errors have the same type but a different underlying cause or diagnostic data. For
-/// this reason, if you need to compare two ``NIOSSHError`` values you should explicitly compare their ``NIOSSHError/type``.
+/// Because of this design, ``NIOSSHError`` isn't `Equatable` --- only ``NIOSSHError/type`` is. Two
+/// errors can share a type while having different underlying causes or diagnostic data. To compare
+/// two ``NIOSSHError`` values, compare their ``NIOSSHError/type`` properties.
 public struct NIOSSHError: Error {
-    /// The type of this error, used to identify the kind of error that has been thrown.
+    /// The type of this error, identifying the kind of error thrown.
     public var type: ErrorType
 
     private var diagnostics: String?
@@ -183,7 +182,7 @@ extension NIOSSHError: CustomStringConvertible {
 // MARK: - Definition of NIOSSHError.ErrorType
 
 extension NIOSSHError {
-    /// The types of NIOSSHError that can be encountered.
+    /// The kinds of errors that SwiftNIO SSH can throw.
     public struct ErrorType {
         private enum Base: Hashable {
             case invalidSSHMessage
@@ -224,91 +223,91 @@ extension NIOSSHError {
             self.base = base
         }
 
-        /// An invalid SSH message was received.
+        /// An invalid SSH message arrived from the remote peer.
         public static let invalidSSHMessage: ErrorType = .init(.invalidSSHMessage)
 
         /// The key exchange process generated a weak shared secret.
         public static let weakSharedSecret: ErrorType = .init(.weakSharedSecret)
 
-        /// The length of the nonce provided to a cipher is invalid for that cipher.
+        /// The nonce length provided to a cipher is invalid for that cipher.
         public static let invalidNonceLength: ErrorType = .init(.invalidNonceLength)
 
-        /// The encrypted packet received has an invalid length for the negotiated encyption scheme
+        /// The encrypted packet has an invalid length for the negotiated encryption scheme.
         public static let invalidEncryptedPacketLength: ErrorType = .init(.invalidEncryptedPacketLength)
 
-        /// The decrypted plaintext length is not a multiple of the block size.
+        /// The decrypted plaintext length isn't a multiple of the block size.
         public static let invalidDecryptedPlaintextLength: ErrorType = .init(.invalidDecryptedPlaintextLength)
 
-        /// The generated key size was invalid for the given encryption scheme.
+        /// The generated key size is invalid for the encryption scheme.
         public static let invalidKeySize: ErrorType = .init(.invalidKeySize)
 
-        /// A packet was decrypted that had insufficient padding.
+        /// A decrypted packet has insufficient padding.
         public static let insufficientPadding: ErrorType = .init(.insufficientPadding)
 
-        /// More padding bytes were supposed to be present than actually are present in a packet.
+        /// A packet specifies more padding bytes than are present.
         public static let excessPadding: ErrorType = .init(.excessPadding)
 
-        /// The public key type provided is not recognised.
+        /// The provided public key type isn't recognized.
         public static let unknownPublicKey: ErrorType = .init(.unknownPublicKey)
 
-        /// The signature type provided is not recognised.
+        /// The provided signature type isn't recognized.
         public static let unknownSignature: ErrorType = .init(.unknownSignature)
 
-        /// A public key was parsed that has invalid domain parameters for the given key type.
+        /// A parsed public key has invalid domain parameters for its key type.
         public static let invalidDomainParametersForKey: ErrorType = .init(.invalidDomainParametersForKey)
 
-        /// The signature over the exchange hash could not be validated.
+        /// Validation failed for the signature over the exchange hash.
         public static let invalidExchangeHashSignature: ErrorType = .init(.invalidExchangeHashSignature)
 
         /// The packet format is invalid.
         public static let invalidPacketFormat: ErrorType = .init(.invalidPacketFormat)
 
-        /// One of the SSH protocols was violated.
+        /// The remote peer violated an SSH protocol requirement.
         public static let protocolViolation: ErrorType = .init(.protocolViolation)
 
-        /// No suitable key exchange negotiation protocols were found.
+        /// Key exchange negotiation found no compatible algorithms.
         public static let keyExchangeNegotiationFailure: ErrorType = .init(.keyExchangeNegotiationFailure)
 
-        /// The SSH version offered by the remote peer is unsupported by this implementation.
+        /// This implementation doesn't support the SSH version offered by the remote peer.
         public static let unsupportedVersion: ErrorType = .init(.unsupportedVersion)
 
-        /// The remote peer rejected a request to setup a new channel.
+        /// The remote peer rejected a request to set up a new channel.
         public static let channelSetupRejected: ErrorType = .init(.channelSetupRejected)
 
-        /// The remote peer violated the SSH flow control rules.
+        /// The remote peer violated SSH flow control rules.
         public static let flowControlViolation: ErrorType = .init(.flowControlViolation)
 
-        /// The user attempted to create an SSH channel after the SSH handler was closed.
+        /// The caller tried to create an SSH channel after the SSH handler closed.
         public static let creatingChannelAfterClosure: ErrorType = .init(.creatingChannelAfterClosure)
 
-        /// The TCP connection was shut down without cleanly closing the SSH channel.
+        /// The TCP connection shut down without cleanly closing the SSH channel.
         public static let tcpShutdown: ErrorType = .init(.tcpShutdown)
 
-        /// The signature provided in user authentication was invalid.
+        /// The signature provided during user authentication is invalid.
         public static let invalidUserAuthSignature: ErrorType = .init(.invalidUserAuthSignature)
 
-        /// An packet type that we don't recognise was received.
+        /// An unrecognized packet type arrived from the remote peer.
         public static let unknownPacketType: ErrorType = .init(.unknownPacketType)
 
-        /// A global request was made and rejected due to being unsupported.
+        /// A global request was rejected because the peer doesn't support it.
         public static let unsupportedGlobalRequest: ErrorType = .init(.unsupportedGlobalRequest)
 
-        /// We received a response to a global request that we were not expecting.
+        /// An unexpected response to a global request arrived from the remote peer.
         public static let unexpectedGlobalRequestResponse: ErrorType = .init(.unexpectedGlobalRequestResponse)
 
-        /// We didn't receive a response to a global request, but were expecting one
+        /// An expected response to a global request didn't arrive.
         public static let missingGlobalRequestResponse: ErrorType = .init(.missingGlobalRequestResponse)
 
-        /// A global request was refused by the peer.
+        /// The remote peer refused a global request.
         public static let globalRequestRefused: ErrorType = .init(.globalRequestRefused)
 
-        /// The remote peer sent an "unimplemented" message, indicating they do not support a message we sent.
+        /// The remote peer sent an “unimplemented” message indicating it doesn't support a message from this endpoint.
         public static let remotePeerDoesNotSupportMessage: ErrorType = .init(.remotePeerDoesNotSupportMessage)
 
-        /// The peer has sent a host key that does not correspond to the one negotiated in key exchange.
+        /// The peer sent a host key that doesn't match the algorithm negotiated during key exchange.
         public static let invalidHostKeyForKeyExchange: ErrorType = .init(.invalidHostKeyForKeyExchange)
 
-        /// The OpenSSH public key string could not be parsed.
+        /// Parsing the OpenSSH public key string failed.
         public static let invalidOpenSSHPublicKey: ErrorType = .init(.invalidOpenSSHPublicKey)
 
         /// A certificate failed validation.

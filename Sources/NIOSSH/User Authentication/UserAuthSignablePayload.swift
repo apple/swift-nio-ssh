@@ -14,21 +14,20 @@
 
 import NIOCore
 
-/// A `UserAuthSignablePayload` represents the data that needs to be signed as part
-/// of key-based user authentication.
+/// The payload signed during key-based user authentication.
 ///
-/// The data is:
+/// Produces the following binary structure for signing or verification:
 ///
-///     string    session identifier
-///     byte      SSH_MSG_USERAUTH_REQUEST
-///     string    user name
-///     string    service name
-///     string    "publickey"
-///     boolean   TRUE
-///     string    public key algorithm name
-///     string    public key to be used for authentication
-///
-/// This object produces that data and can then be signed or verified.
+/// ```
+/// string    session identifier
+/// byte      SSH_MSG_USERAUTH_REQUEST
+/// string    user name
+/// string    service name
+/// string    "publickey"
+/// boolean   TRUE
+/// string    public key algorithm name
+/// string    public key to be used for authentication
+/// ```
 internal struct UserAuthSignablePayload {
     private(set) var bytes: ByteBuffer
 

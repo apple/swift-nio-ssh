@@ -13,13 +13,14 @@
 //===----------------------------------------------------------------------===//
 import NIOCore
 
-/// This structure represents the SSH understanding of POSIX terminal modes.
+/// A mapping of POSIX terminal modes for SSH pseudo-terminals.
 ///
-/// SSH has the ability to express "terminal modes" when requesting a PTY. The client is
-/// expected to express all modes it knows about, with the server ignoring anything that it
-/// does not know anything about.
+/// SSH can express “terminal modes” when requesting a PTY. The client sends all modes it knows
+/// about, and the server ignores any modes it doesn't recognize.
 public struct SSHTerminalModes {
-    /// The set ``Opcode``s and their ``OpcodeValue``s.
+    /// The terminal mode opcodes and their values.
+    ///
+    /// Maps each ``Opcode`` to its corresponding ``OpcodeValue``.
     public var modeMapping: [Opcode: OpcodeValue]
 
     public init(_ modeMapping: [Opcode: OpcodeValue]) {
@@ -69,7 +70,7 @@ extension SSHTerminalModes {
         /// End-of-file character (sends EOF from the terminal).
         public static let VEOF = Opcode(rawValue: 5)
 
-        /// End-of-line character in addition to carriage return and/or linefeed.
+        /// End-of-line character in addition to carriage return or linefeed.
         public static let VEOL = Opcode(rawValue: 6)
 
         /// Additional end-of-line character.
@@ -93,7 +94,7 @@ extension SSHTerminalModes {
         /// Erases a word left of cursor.
         public static let VWERASE = Opcode(rawValue: 13)
 
-        /// Enter the next character typed literally, even if it is a special character
+        /// Enters the next character typed literally, even if it's a special character.
         public static let VLNEXT = Opcode(rawValue: 14)
 
         /// Character to flush output.
@@ -102,13 +103,13 @@ extension SSHTerminalModes {
         /// Switch to a different shell layer.
         public static let VSWTCH = Opcode(rawValue: 16)
 
-        /// Prints system status line (load, command, pid, etc).
+        /// Prints system status line (load, command, PID, and so on).
         public static let VSTATUS = Opcode(rawValue: 17)
 
         /// Toggles the flushing of terminal output.
         public static let VDISCARD = Opcode(rawValue: 18)
 
-        /// The ignore parity flag. The parameter SHOULD be 0 if this flag is FALSE, and 1 if it is TRUE.
+        /// The ignore-parity flag (0 for false, 1 for true).
         public static let IGNPAR = Opcode(rawValue: 30)
 
         /// Mark parity and framing errors.
@@ -135,7 +136,7 @@ extension SSHTerminalModes {
         /// Enable output flow control.
         public static let IXON = Opcode(rawValue: 38)
 
-        /// Any char will restart after stop.
+        /// Any character restarts output after stop.
         public static let IXANY = Opcode(rawValue: 39)
 
         /// Enable input flow control.
@@ -150,7 +151,9 @@ extension SSHTerminalModes {
         /// Canonicalize input lines.
         public static let ICANON = Opcode(rawValue: 51)
 
-        /// Enable input and output of uppercase characters by preceding their lowercase equivalents with "\".
+        /// Enables input and output of uppercase characters by preceding their lowercase equivalents with a backslash.
+        ///
+        /// Uses backslash (`\`) as the escape prefix.
         public static let XCASE = Opcode(rawValue: 52)
 
         /// Enable echoing.
@@ -201,10 +204,10 @@ extension SSHTerminalModes {
         /// Newline performs a carriage return (output).
         public static let ONLRET = Opcode(rawValue: 75)
 
-        /// 7 bit mode.
+        /// 7-bit mode.
         public static let CS7 = Opcode(rawValue: 90)
 
-        /// 8 bit mode.
+        /// 8-bit mode.
         public static let CS8 = Opcode(rawValue: 91)
 
         /// Parity enable.

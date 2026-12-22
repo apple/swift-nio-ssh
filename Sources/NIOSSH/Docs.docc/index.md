@@ -1,45 +1,49 @@
 # ``NIOSSH``
 
-This project contains SSH support using SwiftNIO.
+Build SSH clients and servers with SwiftNIO.
 
 ## Overview
 
-### What is SwiftNIO SSH?
+### About SwiftNIO SSH
 
-SwiftNIO SSH is a programmatic implementation of SSH: that is, it is a collection of APIs that allow programmers to implement SSH-speaking endpoints. Critically, this means it is more like libssh2 than openssh. SwiftNIO SSH does not ship production-ready SSH clients and servers, but instead provides the building blocks for building this kind of client and server.
+SwiftNIO SSH is a programmatic implementation of SSH: a collection of APIs for building SSH-speaking endpoints. Like `libssh2` rather than `openssh`, SwiftNIO SSH doesn't ship production-ready SSH clients or servers; instead, it provides the building blocks for creating them.
 
-There are a number of reasons to provide a programmatic SSH implementation. One is that SSH has a unique relationship to user interactivity. Technical users are highly accustomed to interacting with SSH interactively, either to run commands on remote machines or to run interactive shells. Having the ability to programmatically respond to these requests enables interesting alternative modes of interaction. As prior examples, we can point to Twisted's Manhole, which uses [a programmatic SSH implementation called `conch`](https://twistedmatrix.com/trac/wiki/TwistedConch) to provide an interactive Python interpreter within a running Python server, or [ssh-chat](https://github.com/shazow/ssh-chat), a SSH server that provides a chat room instead of regular SSH shell functionality. Innovative uses can also be imagined for TCP forwarding.
+Programmatic SSH is useful for several reasons. First, SSH has a unique relationship to interactivity. Developers routinely use SSH to run commands on remote machines or open interactive shells. Responding to those requests programmatically opens up alternative modes of interaction --- for example, Twisted's Manhole uses [a programmatic SSH implementation called `conch`](https://twistedmatrix.com/trac/wiki/TwistedConch) to provide an interactive Python interpreter inside a running server, and [ssh-chat](https://github.com/shazow/ssh-chat) provides a chat room instead of a standard shell. TCP forwarding enables further custom workflows.
 
-Another good reason to provide programmatic SSH is that it is not uncommon for services to need to interact with other services in a way that involves running commands. While `Process` solves this for the local use-case, sometimes the commands that need to be invoked are remote. While `Process` could launch an `ssh` client as a sub-process in order to run this invocation, it can be substantially more straightforward to simply invoke SSH directly. This is [`libssh2`](https://www.libssh2.org)'s target use-case. SwiftNIO SSH provides the equivalent of the networking and cryptographic layer of libssh2, allowing motivated users to drive SSH sessions directly from within Swift services.
+Second, services often need to run commands on remote services. While `Process` handles local commands and can launch an `ssh` client as a subprocess for remote commands, invoking SSH directly is often simpler. That's [`libssh2`](https://www.libssh2.org)'s target use case. SwiftNIO SSH provides the networking and cryptographic layer equivalent to `libssh2`, letting you drive SSH sessions directly from Swift services.
 
-The most recent versions of SwiftNIO SSH support Swift 5.7 and newer. The minimum Swift version supported by SwiftNIO SSH releases are detailed below:
+Recent versions of SwiftNIO SSH support Swift 6.1 and newer. The following table lists the minimum Swift version for each release:
 
-SwiftNIO SSH      | Minimum Swift Version
-------------------|----------------------
-`0.0.0 ..< 0.3.0` | 5.1
-`0.3.0 ..< 0.4.0` | 5.2
-`0.4.0 ..< 0.5.0` | 5.4
-`0.5.0 ..< 0.6.2` | 5.5.2
-`0.6.2 ..< 0.9.0` | 5.6
-`0.9.0 ...`       | 5.8
+SwiftNIO SSH        | Minimum Swift version
+--------------------|----------------------
+`0.0.0  ..< 0.3.0`  | 5.1
+`0.3.0  ..< 0.4.0`  | 5.2
+`0.4.0  ..< 0.5.0`  | 5.4
+`0.5.0  ..< 0.6.2`  | 5.5.2
+`0.6.2  ..< 0.9.0`  | 5.6
+`0.9.0  ..< 0.9.2`  | 5.8
+`0.9.2  ..< 0.10.0` | 5.9
+`0.10.0 ... 0.12.0` | 5.10
+`0.12.0 ..< 0.13.0` | 6.0
+`0.13.0 ..<`        | 6.1
 
-### What does SwiftNIO SSH support?
+### Supported features
 
-SwiftNIO SSH supports SSHv2 with the following feature set:
+SwiftNIO SSH supports SSHv2 with the following features:
 
 - All session channel features, including shell and exec channel requests
 - Direct and reverse TCP port forwarding
-- Modern cryptographic primitives only: Ed25519 and ECDSA over the major NIST curves (P256, P384, P521) for asymmetric cryptography, AES-GCM for symmetric cryptography, x25519 for key exchange
+- Modern cryptographic primitives only: Ed25519 and ECDSA over the major NIST curves (P256, P384, P521) for asymmetric cryptography, AES-GCM for symmetric cryptography, and X25519 for key exchange
 - Password and public key user authentication
-- Supports all platforms supported by SwiftNIO and Swift Crypto
+- All platforms that SwiftNIO and Swift Crypto support
 
-### How do I use SwiftNIO SSH?
+### Use SwiftNIO SSH
 
-SwiftNIO SSH provides a SwiftNIO `ChannelHandler`, `NIOSSHHandler`. This handler implements the bulk of the SSH protocol directly. Users are not expected to generate SSH messages directly: instead, they interact with the ``NIOSSHHandler`` through child channels and delegates.
+SwiftNIO SSH provides a SwiftNIO `ChannelHandler`, ``NIOSSHHandler``, which implements the bulk of the SSH protocol. You don't generate SSH messages directly; instead, you interact with ``NIOSSHHandler`` through child channels and delegates.
 
-SSH is a multiplexed protocol: each SSH connection is subdivided into multiple bidirectional communication channels called, appropriately enough, channels. SwiftNIO SSH reflects this construction by using a "child channel" abstraction. When a peer creates a new SSH channel, SwiftNIO SSH will create a new NIO `Channel` that is used to represent all traffic on that SSH channel. Within this child `Channel` all events are strictly ordered with respect to one another: however, events in different `Channel`s may be interleaved freely by the implementation.
+SSH is a multiplexed protocol: each SSH connection splits into multiple bidirectional communication channels. SwiftNIO SSH models these with a “child channel” abstraction. When a peer creates an SSH channel, SwiftNIO SSH creates a NIO `Channel` to represent all traffic on that SSH channel. Within a child `Channel`, all events stay strictly ordered relative to one another; across different channels, the implementation can interleave events freely.
 
-An active SSH connection therefore looks like this:
+An active SSH connection looks like this:
 
 ```
 ┌ ─ NIO Channel ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐
@@ -83,68 +87,68 @@ An active SSH connection therefore looks like this:
                              └──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-An SSH channel is invoked with a channel type. NIOSSH supports three: `session`, `directTCPIP`, and `forwardedTCPIP`. The most common channel type is `session`: `session` is used to represent the invocation of a program, whether a specific named program or a shell. The other two channel types are related to TCP port forwarding, and will be discussed later.
+Each SSH channel has a channel type. `NIOSSH` supports three: `session`, `directTCPIP`, and `forwardedTCPIP`. The most common type is `session`, which represents running a named program or a shell. The other two types support TCP port forwarding.
 
-An SSH channel operates on a single data type: ``SSHChannelData``. This structure encapsulates the fact that SSH supports both regular and "extended" channel data. The regular channel data (``SSHChannelData/DataType/channel``) is used for the vast majority of core data. In ``SSHChannelType/session`` channels the ``SSHChannelData/DataType/channel`` data type is used for standard input and standard output: the ``SSHChannelData/DataType/stdErr`` data type is used for standard error (naturally). In TCP forwarding channels, the ``SSHChannelData/DataType/channel`` data type is the only kind used, and represents the forwarded data.
+An SSH channel operates on a single data type: ``SSHChannelData``. This structure models both regular and “extended” channel data. Regular channel data (``SSHChannelData/DataType/channel``) carries most traffic. In ``SSHChannelType/session`` channels, ``SSHChannelData/DataType/channel`` carries standard input and standard output, while ``SSHChannelData/DataType/stdErr`` carries standard error. In TCP forwarding channels, only ``SSHChannelData/DataType/channel`` is used, carrying the forwarded data.
 
-#### Channel Events
+#### Channel events
 
-A ``SSHChannelType/session`` channel represents an invocation of a command. Exactly how the channel operates is communicated in a number of inbound user events. The following events are important:
+An ``SSHChannelType/session`` channel represents running a command. Inbound user events communicate how the channel operates:
 
-- ``SSHChannelRequestEvent/PseudoTerminalRequest``: Requests the allocation of a pseudo-terminal.
-- ``SSHChannelRequestEvent/EnvironmentRequest``: Requests a single environment variable for the command invocation. Always sent before the command itself.
-- ``SSHChannelRequestEvent/ShellRequest``: Requests that the command to be invoked is the authenticated user's shell.
-- ``SSHChannelRequestEvent/ExecRequest``: Requests the invocation of a specific command.
-- ``SSHChannelRequestEvent/ExitStatus``: Used to signal that the remote command has exited, and communicates the exit code.
-- ``SSHChannelRequestEvent/ExitSignal``: Used to indicate that the remote command was terminated in response to a signal, and what that signal was.
-- ``SSHChannelRequestEvent/SignalRequest``:  Used to send a signal to the remote command.
-- ``SSHChannelRequestEvent/LocalFlowControlRequest``: Used to indicate whether the client is capable of performing Ctrl-Q/Ctrl-S flow control itself.
-- ``SSHChannelRequestEvent/WindowChangeRequest``: Used to communicate a change in the size of the terminal window on the client to the allocated peudo-terminal.
-- ``SSHChannelRequestEvent/SubsystemRequest``: Used to request invocation of a specific subsystem. The meaning of this is specific to individual use-cases.
+- ``SSHChannelRequestEvent/PseudoTerminalRequest``: Requests allocation of a pseudo-terminal.
+- ``SSHChannelRequestEvent/EnvironmentRequest``: Requests a single environment variable for the command, always sent before the command itself.
+- ``SSHChannelRequestEvent/ShellRequest``: Requests that the server run the authenticated user's shell.
+- ``SSHChannelRequestEvent/ExecRequest``: Requests that the server run a specific command.
+- ``SSHChannelRequestEvent/ExitStatus``: Signals that the remote command exited and reports its exit code.
+- ``SSHChannelRequestEvent/ExitSignal``: Signals that a signal terminated the remote command and identifies that signal.
+- ``SSHChannelRequestEvent/SignalRequest``: Sends a signal to the remote command.
+- ``SSHChannelRequestEvent/LocalFlowControlRequest``: Indicates whether the client can perform Control-Q/Control-S flow control itself.
+- ``SSHChannelRequestEvent/WindowChangeRequest``: Reports a change in the client's terminal window size to the allocated pseudo-terminal.
+- ``SSHChannelRequestEvent/SubsystemRequest``: Requests a specific subsystem, whose meaning depends on your use case.
 
-These events are unused in port forwarding messages. SSH implementations that support ``SSHChannelType/session`` type channels need to be prepared to handle most or all of these in various ways.
+Port forwarding channels don't use these events. SSH implementations that support ``SSHChannelType/session`` channels need to handle most or all of them.
 
-Each of these events also has a `wantReply` field. This indicates whether the request need a reply to indicate success or failure. If it does, the following two events are used:
+Each event also has a `wantReply` field that indicates whether the request needs a success or failure reply. When it does, send one of these two events:
 
-- ``ChannelSuccessEvent``, to communicate success.
-- ``ChannelFailureEvent``, to communicate failure.
+- ``ChannelSuccessEvent`` to communicate success.
+- ``ChannelFailureEvent`` to communicate failure.
 
-#### Half Closure
+#### Half-closure
 
-The SSH network protocol pervasively uses half-closure in the child channels. NIO `Channel`s typically have half-closure support disabled by default, and SwiftNIO SSH respects this default in its child channels as well. However, if you leave this setting at its default value the SSH child channels will behave extremely unexpectedly. For this reason, it is strongly recommended that all child channels have half closure support enabled:
+The SSH protocol uses half-closure extensively on child channels. NIO `Channel` instances disable half-closure support by default, and SwiftNIO SSH preserves that default. However, leaving half-closure disabled causes SSH child channels to behave unexpectedly, so enable half-closure support on all child channels:
 
 ```swift
 channel.setOption(ChannelOptions.allowRemoteHalfClosure, true)
 ```
 
-This then uses standard NIO half-closure support. The remote peer sending EOF will be communicated with an inbound user event, `ChannelEvent.inputClosed`. To send EOF yourself, call `close(mode: .output)`.
+With this option set, standard NIO half-closure applies. When the remote peer sends EOF, the channel fires the inbound user event `ChannelEvent.inputClosed`. To send EOF yourself, call `close(mode: .output)`.
 
-#### User Authentication
+#### User authentication
 
-User authentication is a vital part of SSH. To manage it, SwiftNIO SSH uses a pair of delegate protocols: ``NIOSSHClientUserAuthenticationDelegate`` and ``NIOSSHServerUserAuthenticationDelegate``. Clients and servers should provide implementations of these delegate protocols to manage user authentication.
+To manage user authentication, SwiftNIO SSH uses two delegate protocols: ``NIOSSHClientUserAuthenticationDelegate`` and ``NIOSSHServerUserAuthenticationDelegate``. Provide an implementation of the appropriate delegate for your client or server.
 
-The client protocol is straightforward: SwiftNIO SSH will invoke the method ``NIOSSHClientUserAuthenticationDelegate/nextAuthenticationType(availableMethods:nextChallengePromise:)`` on the delegate. The `availableMethods` will be an instance of ``NIOSSHAvailableUserAuthenticationMethods`` communicating which authentication methods the server has suggested will be acceptable. The delegate can then complete `nextChallengePromise` with either a new authentication request, or with `nil` to indicate that the client has run out of things to try.
+For clients, SwiftNIO SSH invokes ``NIOSSHClientUserAuthenticationDelegate/nextAuthenticationType(availableMethods:nextChallengePromise:)`` on your delegate. The `availableMethods` parameter is an ``NIOSSHAvailableUserAuthenticationMethods`` value listing the methods the server accepts. Complete `nextChallengePromise` with an authentication request, or with `nil` when the client has no more methods to try.
 
-The server protocol is more complex. The delegate must provide a ``NIOSSHServerUserAuthenticationDelegate/supportedAuthenticationMethods`` property that communicates which authentication methods are supported by the delegate. Then, each time the client sends a user auth request, the ``NIOSSHServerUserAuthenticationDelegate/requestReceived(request:responsePromise:)`` method will be invoked. This may be invoked multiple times in parallel, as clients are allowed to issue auth requests in parallel. The `responsePromise` should be succeeded with the result of the authentication. There are three results: ``NIOSSHUserAuthenticationOutcome/success`` and ``NIOSSHUserAuthenticationOutcome/failure`` are straightforward, but in principle the server can require multiple challenges using ``NIOSSHUserAuthenticationOutcome/partialSuccess(remainingMethods:)``.
+For servers, your delegate provides a ``NIOSSHServerUserAuthenticationDelegate/supportedAuthenticationMethods`` property listing the methods it supports. Each time a client sends an authentication request, SwiftNIO SSH invokes ``NIOSSHServerUserAuthenticationDelegate/requestReceived(request:responsePromise:)``. Because clients can issue authentication requests concurrently, this method can run in parallel. Succeed `responsePromise` with ``NIOSSHUserAuthenticationOutcome/success``, ``NIOSSHUserAuthenticationOutcome/failure``, or ``NIOSSHUserAuthenticationOutcome/partialSuccess(remainingMethods:)`` to require further challenges.
 
-#### Direct Port Forwarding
+#### Direct port forwarding
 
-Direct port forwarding is port forwarding from client to server. In this mode traditionally the client will listen on a local port, and will forward inbound connections to the server. It will ask that the server forward these connections as outbound connections to a specific host and port.
+Direct port forwarding forwards connections from client to server. Typically, the client listens on a local port, forwards inbound connections to the server, and asks the server to open outbound connections to a target host and port.
 
-These channels can be directly opened by clients by using the ``SSHChannelType/directTCPIP(_:)`` channel type.
+Clients open direct forwarding channels with the ``SSHChannelType/directTCPIP(_:)`` channel type.
 
-#### Remote Port Forwarding and Global Requests
+#### Remote port forwarding and global requests
 
-Remote port forwarding is a less-common situation where the client asks the server to listen on a specific address and port, and to forward all inbound connections to the client. As the client needs to request this behaviour, it does so using global requests.
+In remote port forwarding, the client asks the server to listen on a specific address and port and forward inbound connections to the client. Clients request this behavior using global requests.
 
-Global requests are initiated using ``NIOSSHHandler/sendTCPForwardingRequest(_:promise:)`` and are received and handled by way of a ``GlobalRequestDelegate``. There are two global requests supported today:
+Initiate global requests with ``NIOSSHHandler/sendTCPForwardingRequest(_:promise:)`` and handle them with a ``GlobalRequestDelegate``. SwiftNIO SSH supports two global requests:
 
-- ``GlobalRequest/TCPForwardingRequest/listen(host:port:)``: a request for the server to listen on a given host and port.
-- ``GlobalRequest/TCPForwardingRequest/cancel(host:port:)``: a request to cancel the listening on the given host and port.
+- ``GlobalRequest/TCPForwardingRequest/listen(host:port:)``: Asks the server to listen on the specified host and port.
+- ``GlobalRequest/TCPForwardingRequest/cancel(host:port:)``: Cancels listening on the specified host and port.
 
-Servers may be notified of and respond to these requests using a ``GlobalRequestDelegate``. The method to implement here is ``GlobalRequestDelegate/tcpForwardingRequest(_:handler:promise:)-eq68``. This delegate method will be invoked any time a global request is received. The response to the request is passed into `promise`.
+Servers receive and respond to these requests by implementing ``GlobalRequestDelegate/tcpForwardingRequest(_:handler:promise:)-eq68``, passing the response to `promise`.
 
-Forwarded channels are then sent from server to client using the ``SSHChannelType/forwardedTCPIP(_:)`` channel type.
+Servers then send forwarded channels to the client using the ``SSHChannelType/forwardedTCPIP(_:)`` channel type.
 
 ## Topics
 
@@ -157,12 +161,12 @@ Forwarded channels are then sent from server to client using the ``SSHChannelTyp
 - ``NIOUserAuthBannerEvent``
 - ``UserAuthSuccessEvent``
 
-### Port Forwarding
+### Port forwarding
 
 - ``GlobalRequestDelegate``
 - ``GlobalRequest``
 
-### User Authentication
+### User authentication
 
 - ``NIOSSHClientUserAuthenticationDelegate``
 - ``NIOSSHServerUserAuthenticationDelegate``
@@ -173,11 +177,11 @@ Forwarded channels are then sent from server to client using the ``SSHChannelTyp
 - ``NIOSSHUserAuthenticationOffer``
 - ``NIOSSHUserAuthenticationOutcome``
 
-### Host Key Verification
+### Host key verification
 
 - ``NIOSSHClientServerAuthenticationDelegate``
 
-### Child Channels
+### Child channels
 
 - ``SSHChannelType``
 - ``SSHChannelData``
@@ -187,7 +191,7 @@ Forwarded channels are then sent from server to client using the ``SSHChannelTyp
 - ``ChannelFailureEvent``
 - ``SSHTerminalModes``
 
-### Keys and Signatures
+### Keys and signatures
 
 - ``NIOSSHPublicKey``
 - ``NIOSSHPrivateKey``

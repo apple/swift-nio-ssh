@@ -47,10 +47,10 @@ public enum SSHConnectionRole {
         }
     }
 
-    /// The maximum size of a channel data payload this peer advertises it is willing to receive,
-    /// and against which inbound encrypted packets are bounded.
+    /// The maximum channel data payload size this peer advertises and accepts.
     ///
-    /// The configurations' preconditions keep this within `UInt32`, so the conversion cannot trap.
+    /// The configuration preconditions keep this value within `UInt32`, so the conversion can't
+    /// trap.
     internal var maximumPacketSize: UInt32 {
         switch self {
         case .client(let configuration):

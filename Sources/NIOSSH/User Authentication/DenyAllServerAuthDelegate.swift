@@ -16,7 +16,7 @@ import NIOCore
 
 /// A server user authentication delegate that denies all authentication attempts.
 ///
-/// Not really useful in and of itself, but a helpful default option.
+/// Useful as a safe default when no authentication backend is configured.
 public final class DenyAllServerAuthDelegate: Sendable {}
 
 extension DenyAllServerAuthDelegate: NIOSSHServerUserAuthenticationDelegate {

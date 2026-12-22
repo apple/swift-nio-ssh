@@ -15,10 +15,10 @@
 import NIOCore
 
 extension ByteBuffer {
-    /// Gets an SSH boolean field from a `ByteBuffer`.
+    /// Gets an SSH Boolean field from the buffer without moving the reader index.
     ///
-    /// Returns the boolean value of the field, or `nil` if the index is not in the
-    /// readable portion of the `ByteBuffer`.
+    /// Returns the Boolean value of the field, or `nil` if `offset` isn't in the readable portion
+    /// of the `ByteBuffer`.
     func getSSHBoolean(at offset: Int) -> Bool? {
         // RFC 4251 § 5:
         //
@@ -29,10 +29,10 @@ extension ByteBuffer {
         self.getInteger(at: offset, as: UInt8.self).map { $0 != 0 }
     }
 
-    /// Gets an SSH boolean field from a `ByteBuffer`, advancing the reader index.
+    /// Reads an SSH Boolean field from the buffer, advancing the reader index.
     ///
-    /// Returns the boolean value of the field, or `nil` if the index is not in the
-    /// readable portion of the `ByteBuffer`.
+    /// Returns the Boolean value of the field, or `nil` if the buffer doesn't have enough readable
+    /// bytes.
     mutating func readSSHBoolean() -> Bool? {
         // RFC 4251 § 5:
         //
@@ -43,7 +43,7 @@ extension ByteBuffer {
         self.readInteger(as: UInt8.self).map { $0 != 0 }
     }
 
-    /// Writes an SSH boolean field from a `ByteBuffer`. Does not alter the writer index.
+    /// Writes an SSH Boolean field to the buffer without moving the writer index.
     @discardableResult
     mutating func setSSHBoolean(_ value: Bool, at index: Int) -> Int {
         // RFC 4251 § 5:
@@ -56,7 +56,7 @@ extension ByteBuffer {
         return self.setInteger(valueToWrite, at: index)
     }
 
-    /// Writes an SSH boolean field from a `ByteBuffer`, altering the writer index.
+    /// Writes an SSH Boolean field to the buffer and advances the writer index.
     @discardableResult
     mutating func writeSSHBoolean(_ value: Bool) -> Int {
         self.setSSHBoolean(value, at: self.writerIndex)
@@ -168,7 +168,7 @@ extension ByteBuffer {
         return writtenBytes
     }
 
-    /// Writes a given number of SSH-acceptable padding bytes to this buffer.
+    /// Writes the specified number of SSH-compliant random padding bytes to this buffer.
     @discardableResult
     public mutating func writeSSHPaddingBytes(count: Int) -> Int {
         // Annoyingly, the system random number generator can only give bytes to us 8 bytes at a time.
@@ -202,9 +202,10 @@ extension ByteBuffer {
         return count
     }
 
-    /// Many functions in SSH write composite data structures into an SSH string. This is a tricky thing to express
-    /// without confining all of those functions to writing strings directly, which is pretty uncool. Instead, we can
-    /// wrap the body into this function, which will take the returned total length and use that as the string length.
+    /// Writes a composite data structure as a length-prefixed SSH string.
+    ///
+    /// Reserves space for the 4-byte length prefix, runs `compositeFunction` to write the body,
+    /// and fills in the total written length.
     @discardableResult
     mutating func writeCompositeSSHString(_ compositeFunction: (inout ByteBuffer) throws -> Int) rethrows -> Int {
         // Reserve 4 bytes for the length.
@@ -225,7 +226,7 @@ extension ByteBuffer {
         return writtenLength
     }
 
-    /// A helper block that will rewind the reader index when an error is encountered.
+    /// Runs a closure and rewinds the reader index if it throws an error.
     mutating func rewindReaderOnError<T>(_ body: (inout ByteBuffer) throws -> T) rethrows -> T {
         let oldReaderIndex = self.readerIndex
 
@@ -237,7 +238,7 @@ extension ByteBuffer {
         }
     }
 
-    /// A helper function that will rewind the reader index when nil is returned.
+    /// Runs a closure and rewinds the reader index if it returns nil.
     mutating func rewindReaderOnNil<T>(_ body: (inout ByteBuffer) -> T?) -> T? {
         let oldReaderIndex = self.readerIndex
 
