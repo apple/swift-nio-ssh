@@ -153,7 +153,7 @@ extension SSHTerminalModes {
 
         /// Enables input and output of uppercase characters by preceding their lowercase equivalents with a backslash.
         ///
-        /// Uses `\` as the escape prefix.
+        /// Uses backslash (`\`) as the escape prefix.
         public static let XCASE = Opcode(rawValue: 52)
 
         /// Enable echoing.
