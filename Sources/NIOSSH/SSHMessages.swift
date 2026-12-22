@@ -174,10 +174,10 @@ extension SSHMessage {
         // SSH_MSG_USERAUTH_BANNER
         static let id: UInt8 = 53
 
-        /// message to display to user in client, encoded as ISO-10646 UTF-8 following RFC 3629
+        /// The message to display to the person connecting, encoded as UTF-8 (RFC 3629).
         var message: String
 
-        /// tag identifying language of banner, following RFC 3066
+        /// The RFC 3066 language tag for the banner message.
         var languageTag: String
     }
 
@@ -361,10 +361,10 @@ extension SSHMessage {
 // MARK: - Read Methods
 
 extension ByteBuffer {
-    /// Read an SSHMessage from a ByteBuffer.
+    /// Reads an SSH message from the buffer.
     ///
-    /// This function will consume as many bytes as the message should require. If it cannot read enough bytes,
-    /// it will return nil.
+    /// Consumes the bytes required for the message, or returns `nil` if the buffer doesn't contain
+    /// enough readable bytes.
     mutating func readSSHMessage() throws -> SSHMessage? {
         try self.rewindOnNilOrError { `self` in
             guard let type = self.readInteger(as: UInt8.self) else {
@@ -1342,7 +1342,7 @@ extension ByteBuffer {
     }
 
     mutating func writeAlgorithms(_ algorithms: [Substring]) -> Int {
-        /// Work around the lack of sepicalized `[Substring].join` since Swift 5.9:
+        /// Work around the lack of specialized `[Substring].join` since Swift 5.9:
         ///
         /// - See: https://github.com/apple/swift/issues/69883
         var joinedAlgorithms: [UInt8] = []

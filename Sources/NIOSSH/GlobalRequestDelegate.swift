@@ -13,18 +13,17 @@
 //===----------------------------------------------------------------------===//
 import NIOCore
 
-/// A ``GlobalRequestDelegate`` is used by an SSH server to handle SSH global requests.
+/// A delegate that an SSH server uses to handle SSH global requests.
 ///
-/// These are requests for connection-wide SSH resources. Today the only global requests
-/// available are for managing TCP port forwarding: specifically, they allow clients to
-/// request that the server listen on a port for it.
+/// Global requests manage connection-wide SSH resources. Currently, ``GlobalRequestDelegate``
+/// supports TCP port forwarding requests, letting a client ask the server to listen on a port on
+/// its behalf.
 ///
-/// All delegate methods for this delegate are optional: if not implemented, they default to rejecting
-/// all requests of a given type.
+/// All methods on this protocol have default implementations that reject requests.
 public protocol GlobalRequestDelegate {
-    /// The client wants to manage TCP port forwarding.
+    /// Handles a client request to manage TCP port forwarding.
     ///
-    /// The eventLoop associated with the promise passed in must be the same as the one used to create the handler.
+    /// The `EventLoop` for `promise` must match the event loop that created `handler`.
     ///
     /// The default implementation rejects all requests to establish TCP port forwarding.
     func tcpForwardingRequest(
@@ -45,23 +44,25 @@ extension GlobalRequestDelegate {
     }
 }
 
-/// A namespace of ``GlobalRequest`` objects that implementations of ``GlobalRequestDelegate`` may be asked to handle.
+/// A namespace for SSH global request and response types.
+///
+/// Contains the request and response types that ``GlobalRequestDelegate`` implementations handle.
 public enum GlobalRequest: Sendable {
-    /// A request from a client to a server for the server to listen on a port on the client's behalf. If accepted,
-    /// the server will listen on a port, and will forward accepted connections to the client using the "forwarded-tcpip"
-    /// channel type.
+    /// A client request asking the server to start or stop listening on a port on the client's behalf.
+    ///
+    /// When accepted, the server listens on the requested port and forwards accepted connections to
+    /// the client using the “forwarded-tcpip” channel type.
     public enum TCPForwardingRequest: Equatable, Sendable {
-        /// A request to listen on a given address.
+        /// A request to listen on the specified address.
         case listen(host: String, port: Int)
 
-        /// A request to stop listening on a given address.
+        /// A request to stop listening on the specified address.
         case cancel(host: String, port: Int)
     }
 
-    /// The data associated with a successful response to a TCP forwarding request.
+    /// The data returned in a successful response to a TCP forwarding request.
     public struct TCPForwardingResponse: Hashable, Sendable {
-        /// If requested to listen on a port, and the port the client requested was 0, this is set to the
-        /// port that was actually bound. Otherwise is nil.
+        /// The port that the server bound when the client requested port `0`, or `nil` otherwise.
         public var boundPort: Int?
 
         public init(boundPort: Int?) {
@@ -75,7 +76,7 @@ public enum GlobalRequest: Sendable {
     }
 }
 
-/// The internal default global request delegate rejects all requests.
+/// The internal default global request delegate, which rejects all requests.
 internal struct DefaultGlobalRequestDelegate: GlobalRequestDelegate {}
 
 extension SSHMessage.GlobalRequestMessage.RequestType {

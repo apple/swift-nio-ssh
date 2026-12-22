@@ -20,8 +20,10 @@ struct UserAuthenticationStateMachine {
     private let loop: EventLoop
     private var sessionID: ByteBuffer
 
-    /// The maximum number of `SSH_MSG_USERAUTH_REQUEST` messages this server will process before
-    /// disconnecting. Taken from `SSHServerConfiguration`; `.max` for clients, which never enforce it.
+    /// The maximum number of user authentication requests this server processes before disconnecting.
+    ///
+    /// Taken from `SSHServerConfiguration` for servers; set to `.max` for clients, which don't
+    /// enforce this limit.
     private let maxAuthAttempts: Int
 
     init(role: SSHConnectionRole, loop: EventLoop, sessionID: ByteBuffer) {
@@ -50,7 +52,7 @@ struct UserAuthenticationStateMachine {
 
 extension UserAuthenticationStateMachine {
     fileprivate enum State {
-        /// In this state, we have not received any user auth messages yet
+        /// The initial state before receiving any user authentication messages.
         case idle
         case awaitingServiceAcceptance
         case awaitingNextRequest(attempts: Int)
@@ -67,7 +69,7 @@ extension UserAuthenticationStateMachine {
 // MARK: Receiving Messages
 
 extension UserAuthenticationStateMachine {
-    /// A ServiceRequest message was received from the remote peer.
+    /// Processes a `ServiceRequest` message received from the remote peer.
     mutating func receiveServiceRequest(
         _ message: SSHMessage.ServiceRequestMessage
     ) throws -> SSHMessage.ServiceAcceptMessage? {
@@ -108,7 +110,7 @@ extension UserAuthenticationStateMachine {
         }
     }
 
-    /// A ServiceAccept message was received from the remote peer.
+    /// Processes a `ServiceAccept` message received from the remote peer.
     mutating func receiveServiceAccept(
         _ message: SSHMessage.ServiceAcceptMessage
     ) throws -> EventLoopFuture<SSHMessage.UserAuthRequestMessage?>? {
@@ -150,7 +152,7 @@ extension UserAuthenticationStateMachine {
         }
     }
 
-    /// A UserAuthRequest message was received from the remote peer.
+    /// Processes a `UserAuthRequest` message received from the remote peer.
     mutating func receiveUserAuthRequest(
         _ message: SSHMessage.UserAuthRequestMessage
     ) throws -> EventLoopFuture<NIOSSHUserAuthenticationResponseMessage>? {
@@ -201,9 +203,9 @@ extension UserAuthenticationStateMachine {
         }
     }
 
-    /// We've received a user auth success message.
+    /// Processes a user authentication success message from the remote peer.
     ///
-    /// If this method completes without throwing, user auth has completed.
+    /// If this method completes without throwing, user authentication is complete.
     mutating func receiveUserAuthSuccess() throws {
         switch (self.delegate, self.state) {
         case (.client, .awaitingResponses):
@@ -424,7 +426,7 @@ extension UserAuthenticationStateMachine {
 // MARK: Client authentication methods
 
 extension UserAuthenticationStateMachine {
-    /// Called to begin authentication in the state machine.
+    /// Starts authentication in the state machine.
     func beginAuthentication() -> SSHMessage.ServiceRequestMessage? {
         switch (self.delegate, self.state) {
         case (.client, .idle):
@@ -441,7 +443,7 @@ extension UserAuthenticationStateMachine {
         }
     }
 
-    /// Called when the last call to obtain an authentication request returned nil.
+    /// Marks authentication as failed when no more authentication offers are available.
     mutating func noFurtherMethods() {
         switch (self.delegate, self.state) {
         case (.client, .awaitingNextRequest):

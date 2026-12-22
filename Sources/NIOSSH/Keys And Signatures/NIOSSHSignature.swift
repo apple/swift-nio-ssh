@@ -17,10 +17,10 @@ import Foundation
 import NIOCore
 import NIOFoundationCompat
 
-/// A representation of an SSH signature.
+/// An opaque representation of an SSH signature.
 ///
-/// This type is intentionally highly opaque: we don't expect users to do anything with this directly.
-/// Instead, we expect them to work with other APIs available on our opaque types.
+/// You don't typically inspect ``NIOSSHSignature`` directly; instead, pass it between SwiftNIO SSH
+/// APIs.
 public struct NIOSSHSignature: Hashable, Sendable {
     internal var backingSignature: BackingSignature
 
@@ -51,13 +51,13 @@ extension NIOSSHSignature {
     /// The prefix of an Ed25519 signature.
     fileprivate static let ed25519SignaturePrefix = "ssh-ed25519".utf8
 
-    /// The prefix of a P256 ECDSA public key.
+    /// The prefix of a P-256 ECDSA signature.
     fileprivate static let ecdsaP256SignaturePrefix = "ecdsa-sha2-nistp256".utf8
 
-    /// The prefix of a P384 ECDSA public key.
+    /// The prefix of a P-384 ECDSA signature.
     fileprivate static let ecdsaP384SignaturePrefix = "ecdsa-sha2-nistp384".utf8
 
-    /// The prefix of a P521 ECDSA public key.
+    /// The prefix of a P-521 ECDSA signature.
     fileprivate static let ecdsaP521SignaturePrefix = "ecdsa-sha2-nistp521".utf8
 }
 
@@ -122,7 +122,7 @@ extension NIOSSHSignature.BackingSignature: Hashable {
 }
 
 extension ByteBuffer {
-    /// Writes an SSH host key to this `ByteBuffer`.
+    /// Writes an SSH signature to this buffer.
     @discardableResult
     mutating func writeSSHSignature(_ sig: NIOSSHSignature) -> Int {
         switch sig.backingSignature {

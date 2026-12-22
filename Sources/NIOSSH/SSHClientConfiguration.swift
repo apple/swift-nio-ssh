@@ -14,30 +14,32 @@
 
 /// Configuration for an SSH client.
 public struct SSHClientConfiguration {
-    /// The user authentication delegate to be used with this client.
+    /// The user authentication delegate for this client.
     public var userAuthDelegate: NIOSSHClientUserAuthenticationDelegate
 
-    /// The server authentication delegate to be used with this client.
+    /// The server authentication delegate for this client.
     public var serverAuthDelegate: NIOSSHClientServerAuthenticationDelegate
 
-    /// The global request delegate to be used with this client.
+    /// The global request delegate for this client.
     public var globalRequestDelegate: GlobalRequestDelegate
 
-    /// Supported data encryption algorithms
+    /// The supported data encryption algorithms.
     public var transportProtectionSchemes: [NIOSSHTransportProtection.Type]
 
-    /// The maximum size, in bytes, of a channel data payload this peer is willing to receive (the
-    /// "maximum packet size" of an SSH channel, RFC 4254 §5.1). It is advertised to the remote peer
-    /// when opening channels and bounds inbound encrypted packets. Defaults to `1 << 17` (128 KiB).
+    /// The maximum channel data payload size, in bytes, that this peer accepts.
     ///
-    /// The per-channel receive window we advertise is a fixed multiple of this value (64x), so raising
-    /// this value raises the window proportionally. The window is stored as an `Int32`, meaning
-    /// values above ~33 MiB (`Int32.max / 64`) saturate the window.
+    /// This value is the SSH channel “maximum packet size” (RFC 4254 §5.1). The client advertises
+    /// it to the remote peer when opening channels and uses it to bound inbound encrypted packets.
+    /// Defaults to `1 << 17` (128 KiB).
     ///
-    /// - Precondition: Must be at least 32768 bytes, the uncompressed payload size
-    ///   RFC 4253 §6.1 requires every implementation to support.
-    /// - Precondition: Must be at most 2,147,482,555 bytes (just under 2 GiB). This leaves room
-    ///   within `Int32.max` for SSH framing, padding and MAC.
+    /// The advertised per-channel receive window is a fixed multiple of this value (64×), so
+    /// raising this value raises the window proportionally. Because the window is stored as an
+    /// `Int32`, values above approximately 33 MiB (`Int32.max / 64`) saturate the window.
+    ///
+    /// - Precondition: Must be at least 32,768 bytes, the uncompressed payload size that RFC 4253
+    ///   §6.1 requires every implementation to support.
+    /// - Precondition: Must be at most 2,147,482,555 bytes (just under 2 GiB), leaving room within
+    ///   `Int32.max` for SSH framing, padding, and MAC.
     public var maximumPacketSize: Int = Constants.defaultMaximumChannelPacketSize {
         didSet {
             precondition(

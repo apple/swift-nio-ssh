@@ -16,23 +16,21 @@ import Crypto
 import NIOCore
 import NIOFoundationCompat
 
-/// This protocol represents a public key that is capable of performing an ECDH key exchange in SSH.
+/// A public key capable of performing an ECDH key exchange in SSH.
 ///
-/// We use this protocol to abstract the various portions of the ECDH key exchange that are key-specific
-/// while keeping common the various protocol elements that don't vary.
+/// Abstracts key-specific ECDH operations while keeping common protocol elements shared.
 protocol ECDHCompatiblePublicKey {
-    /// Construct a copy of this key from a `ByteBuffer`.
+    /// Creates a key from the specified byte buffer.
     init(buffer: ByteBuffer) throws
 
-    /// Write a copy of the public key bytes to a `ByteBuffer`
+    /// Writes the public key bytes to the specified byte buffer.
     @discardableResult
     func write(to: inout ByteBuffer) -> Int
 }
 
-/// This protocol represents a private key that is capable of performing an ECDH key exchange in SSH.
+/// A private key capable of performing an ECDH key exchange in SSH.
 ///
-/// We use this protocol to abstract the various portions of the ECDH key exchange that are key-specific
-/// while keeping common the various protocol elements that don't vary.
+/// Abstracts key-specific ECDH operations while keeping common protocol elements shared.
 protocol ECDHCompatiblePrivateKey {
     associatedtype PublicKey: ECDHCompatiblePublicKey
 
@@ -154,9 +152,10 @@ extension P521.KeyAgreement.PrivateKey: ECDHCompatiblePrivateKey {
 // MARK: Helpers
 
 extension SharedSecret {
-    /// In Curve25519 we need to check for the possibility that the peer's key is a point of low order.
-    /// If it is, we will end up generating the all-zero shared secret, which is pretty not good.
-    /// This property is `true` if the secret is strong, and `false` if it is not.
+    /// A Boolean value that indicates whether this shared secret is nonzero and safe to use.
+    ///
+    /// In Curve25519, a peer key of low order produces an all-zero shared secret. This property
+    /// checks the secret in constant time and returns `false` if every byte is zero.
     fileprivate var isStrongSecret: Bool {
         // CryptoKit doesn't want to let us look directly at this, so we need to exfiltrate a pointer.
         // For the sake of avoiding leaking information about the secret, we choose to do this in constant

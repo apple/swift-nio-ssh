@@ -14,33 +14,35 @@
 
 /// Configuration for an SSH server.
 public struct SSHServerConfiguration {
-    /// The user authentication delegate to be used with this server.
+    /// The user authentication delegate for this server.
     public var userAuthDelegate: NIOSSHServerUserAuthenticationDelegate
 
-    /// The global request delegate to be used with this server.
+    /// The global request delegate for this server.
     public var globalRequestDelegate: GlobalRequestDelegate
 
     /// The host keys for this server.
     public var hostKeys: [NIOSSHPrivateKey]
 
-    /// The ssh banner to display to clients upon authentication
+    /// The SSH banner to display to clients during authentication.
     public var banner: UserAuthBanner?
 
-    /// Supported data encryption algorithms
+    /// The supported data encryption algorithms.
     public var transportProtectionSchemes: [NIOSSHTransportProtection.Type]
 
-    /// The maximum size, in bytes, of a channel data payload this peer is willing to receive (the
-    /// "maximum packet size" of an SSH channel, RFC 4254 §5.1). It is advertised to the remote peer
-    /// when opening channels and bounds inbound encrypted packets. Defaults to `1 << 17`  (128 KiB).
+    /// The maximum channel data payload size, in bytes, that this peer accepts.
     ///
-    /// The per-channel receive window we advertise is a fixed multiple of this value (64x), so raising
-    /// this value raises the window proportionally. The window is stored as an `Int32`, meaning
-    /// values above ~33 MiB (`Int32.max / 64`) saturate the window.
+    /// This value is the SSH channel “maximum packet size” (RFC 4254 §5.1). The server advertises
+    /// it to the remote peer when opening channels and uses it to bound inbound encrypted packets.
+    /// Defaults to `1 << 17` (128 KiB).
     ///
-    /// - Precondition: Must be at least 32768 bytes, the uncompressed payload size
-    ///   RFC 4253 §6.1 requires every implementation to support.
-    /// - Precondition: Must be at most 2,147,482,555 bytes (just under 2 GiB). This leaves room
-    ///   within `Int32.max` for SSH framing, padding and MAC.
+    /// The advertised per-channel receive window is a fixed multiple of this value (64×), so
+    /// raising this value raises the window proportionally. Because the window is stored as an
+    /// `Int32`, values above approximately 33 MiB (`Int32.max / 64`) saturate the window.
+    ///
+    /// - Precondition: Must be at least 32,768 bytes, the uncompressed payload size that RFC 4253
+    ///   §6.1 requires every implementation to support.
+    /// - Precondition: Must be at most 2,147,482,555 bytes (just under 2 GiB), leaving room within
+    ///   `Int32.max` for SSH framing, padding, and MAC.
     public var maximumPacketSize: Int = Constants.defaultMaximumChannelPacketSize {
         didSet {
             precondition(
@@ -54,10 +56,11 @@ public struct SSHServerConfiguration {
         }
     }
 
-    /// The maximum number of `SSH_MSG_USERAUTH_REQUEST` messages the server will process on a
-    /// single connection before disconnecting the client. Every request counts, including
-    /// authentication probes. Defaults to 1024; set to `Int.max` to effectively disable the limit.
-    /// Must be positive: a value of 0 or less disconnects every client on its first request.
+    /// The maximum number of authentication requests the server processes per connection before disconnecting the client.
+    ///
+    /// Counts every `SSH_MSG_USERAUTH_REQUEST` message, including authentication probes. Defaults
+    /// to `1024`; set to `Int.max` to effectively turn off the limit. This value must be positive:
+    /// `0` or less disconnects every client on its first request.
     public var maxAuthAttempts: Int? = nil
 
     public init(
@@ -110,16 +113,17 @@ extension SSHServerConfiguration: Sendable {}
 // MARK: - UserAuthBanner
 
 extension SSHServerConfiguration {
-    /// A server sends a ``UserAuthBanner`` to the client at some point during authentication.
-    /// A client is obligated to display this banner to the end user, unless explicitely told
-    /// to ignore banners.
+    /// A banner message that a server sends to a client during authentication.
+    ///
+    /// Clients display this ``UserAuthBanner`` to the person connecting unless explicitly
+    /// configured to ignore banners.
     public struct UserAuthBanner: Sendable {
         // The message to be displayed by the client to the end user during authentication.
         // Note that control characters contained in the message might be filtered by
         // the client in accordance with RFC 4252.
         public var message: String
 
-        /// Tag describing the language used for message. Must obey RFC 3066
+        /// The RFC 3066 language tag for the banner message.
         public var languageTag: String
 
         public init(message: String, languageTag: String) {

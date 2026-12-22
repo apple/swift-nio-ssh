@@ -14,7 +14,9 @@
 
 import NIOCore
 
-/// A straightforward ``NIOSSHServerUserAuthenticationDelegate`` that makes one attempt to sign in with a single username and password combination.
+/// A client user authentication delegate that tries signing in once with a single username and password.
+///
+/// Conforms to ``NIOSSHClientUserAuthenticationDelegate``.
 public final class SimplePasswordDelegate {
     private var authRequest: NIOSSHUserAuthenticationOffer?
 

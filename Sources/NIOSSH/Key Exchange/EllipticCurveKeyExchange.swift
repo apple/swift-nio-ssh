@@ -22,8 +22,7 @@ import FoundationEssentials
 import Foundation
 #endif
 
-/// This protocol defines a container used by the key exchange state machine to manage key exchange.
-/// This type erases the specific key exchanger.
+/// A type-erased container that the key exchange state machine uses to manage key exchange.
 protocol EllipticCurveKeyExchangeProtocol: _NIOSSHSendableMetatype {
     init(ourRole: SSHConnectionRole, previousSessionIdentifier: ByteBuffer?)
 
@@ -544,7 +543,7 @@ private struct SharedSecretLengthHelper {
     // the 4th.
     private var backingBytes = (UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0))
 
-    /// Whether we should hash an extra zero byte.
+    /// A Boolean value that indicates whether to hash an extra leading zero byte.
     var useExtraZeroByte: Bool = false
 
     /// The length to encode.

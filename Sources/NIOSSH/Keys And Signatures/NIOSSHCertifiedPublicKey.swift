@@ -36,31 +36,24 @@ import Bionic
 import Musl
 #endif
 
-/// A ``NIOSSHCertifiedPublicKey`` is an SSH public key combined with an SSH certificate.
+/// An SSH public key combined with an SSH certificate.
 ///
-/// SSH has a non-standard interface for using a very basic form of certificate-based authentication.
-/// This is largely defined by OpenSSH, with the specification written down in [`PROTOCOL.certkeys`](https://cvsweb.openbsd.org/src/usr.bin/ssh/PROTOCOL.certkeys?annotate=HEAD) in the
-/// OpenSSH repository.
+/// SSH uses a simple, nonstandard form of certificate-based authentication defined by OpenSSH in
+/// [`PROTOCOL.certkeys`](https://cvsweb.openbsd.org/src/usr.bin/ssh/PROTOCOL.certkeys?annotate=HEAD).
 ///
-/// These certificates are much simpler than X.509 certificates. They are less extensible and carry less
-/// information. They cannot be "chained" in the same way as X.509 certificates (that is, the chain length is
-/// essentially always 2, leaf + certificate authority). They are very specifically tied to the SSH protocol
-/// and solve its specific problems.
+/// Unlike X.509 certificates, SSH certificates are simpler, carry less information, and can't be
+/// “chained” beyond a leaf key and a certificate authority (CA). Enterprises often use them to tie
+/// key issuance to access control policies.
 ///
-/// Certificates are most often deployed in larger businesses where managing access control is important. In
-/// particular, because the key certification can be done by a "certificate authority", it is possible to
-/// tie certificate issuance into access control measures of various kinds. This is highly useful in large
-/// enterprises.
-///
-/// In the SSH protocol itself, certificates fit into a slightly strange space. They are essentially a (weird)
-/// key type on the wire, with more information available to them. To mirror this use-case, a ``NIOSSHCertifiedPublicKey``
-/// is never directly passed to or from any of the interfaces in SwiftNIO SSH. Instead, it has an optional constructor
-/// from ``NIOSSHPublicKey`` and ``NIOSSHPublicKey`` has a non-failing constructor from this key type. This allows users
-/// to check at runtime whether a given ``NIOSSHPublicKey`` is _actually_ a ``NIOSSHCertifiedPublicKey``, and allows
-/// users that have a ``NIOSSHCertifiedPublicKey`` to use it as though it were a ``NIOSSHPublicKey``.
+/// Because SSH certificates appear on the wire as a specialized public key type, SwiftNIO SSH
+/// doesn't pass ``NIOSSHCertifiedPublicKey`` directly across its interfaces. Instead, you can
+/// unwrap a ``NIOSSHPublicKey`` using ``init(_:)`` to check at runtime whether it's certified, and
+/// wrap a ``NIOSSHCertifiedPublicKey`` into a ``NIOSSHPublicKey`` using
+/// ``NIOSSHPublicKey/init(_:)``.
 public struct NIOSSHCertifiedPublicKey {
-    /// A CA-provided random bitstring of arbitrary length (typically 16 or 32 bytes). This defends against
-    /// hash-collision attacks.
+    /// A random bitstring provided by the certificate authority to defend against hash-collision attacks.
+    ///
+    /// Typically 16 or 32 bytes long.
     public var nonce: ByteBuffer {
         get {
             self.backing.nonce
@@ -71,8 +64,9 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// An optional certificate serial number set by the CA to refer to certificates from that CA. CAs are not
-    /// required to number their certificates, and may set this field to zero if they wish.
+    /// An optional serial number assigned by the certificate authority.
+    ///
+    /// Certificate authorities aren't required to number certificates and can set this field to `0`.
     public var serial: UInt64 {
         get {
             self.backing.serial
@@ -83,7 +77,7 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// The type of this certificate: what kind of role it authorises.
+    /// The role that this certificate authorizes.
     public var type: CertificateType {
         get {
             self.backing.type
@@ -105,8 +99,9 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// A free-form text field filled in by the CA at the time of signing. Usually used to identify the identity
-    /// principal.
+    /// A free-form text identifier set by the certificate authority when signing the certificate.
+    ///
+    /// Usually identifies the identity principal.
     public var keyID: String {
         get {
             self.backing.keyID
@@ -117,12 +112,11 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// The principals for which this certified key is valid. For keys where ``NIOSSHCertifiedPublicKey/type``
-    /// is ``NIOSSHCertifiedPublicKey/CertificateType/host``, these will be hostnames. For keys where
-    /// ``NIOSSHCertifiedPublicKey/type`` is ``NIOSSHCertifiedPublicKey/CertificateType/user``, these will be
-    /// usernames.
+    /// The principals for which this certified key is valid.
     ///
-    /// If this is empty, the certificate is valid for _any_ principal of the given type.
+    /// For ``NIOSSHCertifiedPublicKey/CertificateType/host`` certificates, these are hostnames.
+    /// For ``NIOSSHCertifiedPublicKey/CertificateType/user`` certificates, these are usernames.
+    /// When empty, the certificate is valid for _any_ principal of the certificate's type.
     public var validPrincipals: [String] {
         get {
             self.backing.validPrincipals
@@ -133,8 +127,7 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// The earliest instant for which this certificate is valid. The resolution of this field is in seconds since 1970-01-01
-    /// 00:00:00.
+    /// The earliest time at which this certificate is valid, in seconds since 1970-01-01 00:00:00 UTC.
     public var validAfter: UInt64 {
         get {
             self.backing.validAfter
@@ -145,8 +138,7 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// The second after the latest instant for which this certificate is valid. The resolution of this field is in
-    /// seconds since 1970-01-01 00:00:00.
+    /// One second after the latest time at which this certificate is valid, in seconds since 1970-01-01 00:00:00 UTC.
     public var validBefore: UInt64 {
         get {
             self.backing.validBefore
@@ -157,21 +149,20 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// Critical options are extensions that indicate restrictions on the default permissions of a certificate. These
-    /// are most commonly used for certificates of ``NIOSSHCertifiedPublicKey/CertificateType/user`` type.
+    /// Critical options that restrict the default permissions of this certificate.
     ///
-    /// These options are critical in the sense that critical options not recognised by an implementation must lead to the
-    /// certificate being not trusted. SwiftNIO does not police these options itself, and relies on users to do so. The
-    /// certificate validation APIs provide hooks to allow implementations to identify which options they are willing to
-    /// police.
+    /// Most commonly used for ``NIOSSHCertifiedPublicKey/CertificateType/user`` certificates.
+    /// Implementations must reject certificates containing unrecognized critical options. SwiftNIO
+    /// SSH doesn't enforce these options itself; instead, the validation API lets you specify which
+    /// options your implementation checks.
     ///
-    /// The two critical options defined in the specification are only usable for
-    /// ``NIOSSHCertifiedPublicKey/CertificateType/user`` certificates, and are:
+    /// The specification defines two critical options for
+    /// ``NIOSSHCertifiedPublicKey/CertificateType/user`` certificates:
     ///
-    /// - `force-command`: Specifies a command that will be executed whenever this certificate is used for auth, replacing
-    ///     anything the user selected.
-    /// - `source-address`: A comma-separated list of valid source addresses for connections using this certificate. These will
-    ///     be represented in CIDR format.
+    /// - `force-command`: A command that runs whenever this certificate authenticates a session,
+    ///   replacing any command the client selected.
+    /// - `source-address`: A comma-separated list of valid CIDR source addresses for connections
+    ///   using this certificate.
     public var criticalOptions: [String: String] {
         get {
             self.backing.criticalOptions
@@ -182,8 +173,10 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// Extensions usually enable features that would otherwise be disabled for a given user. These are not critical: if they
-    /// are not understood it is acceptable to ignore them. SwiftNIO does not act on any extensions: it is up to users to do so.
+    /// Noncritical extensions that turn on additional features for a certified key.
+    ///
+    /// Implementations can safely ignore unrecognized extensions. SwiftNIO SSH doesn't act on
+    /// extensions; your application is responsible for handling them.
     public var extensions: [String: String] {
         get {
             self.backing.extensions
@@ -194,7 +187,7 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// The public key corresponding to the private key used to sign this ``NIOSSHCertifiedPublicKey``.
+    /// The certificate authority public key corresponding to the private key that signed this certificate.
     public var signatureKey: NIOSSHPublicKey {
         get {
             self.backing.signatureKey
@@ -249,9 +242,10 @@ public struct NIOSSHCertifiedPublicKey {
         )
     }
 
-    /// Attempt to unwrap a ``NIOSSHPublicKey`` that may contain a ``NIOSSHCertifiedPublicKey``.
+    /// Creates a certified public key by unwrapping a public key, returning nil if it isn't certified.
     ///
-    /// Not all public keys are certified, so this method will fail if the key is not.
+    /// Not all ``NIOSSHPublicKey`` values contain a ``NIOSSHCertifiedPublicKey``; this initializer
+    /// returns `nil` when `key` isn't certified.
     public init?(_ key: NIOSSHPublicKey) {
         guard case .certified(let base) = key.backingKey else {
             return nil
@@ -265,32 +259,28 @@ public struct NIOSSHCertifiedPublicKey {
 extension NIOSSHCertifiedPublicKey: @unchecked Sendable {}
 
 extension NIOSSHCertifiedPublicKey {
-    /// Validates that a given certified public key is valid for usage.
+    /// Validates that this certified public key satisfies the specified criteria and returns its critical options.
     ///
-    /// This function validates the following criteria:
+    /// This method checks the following criteria:
     ///
-    /// 1. Is the certificate attesting to an acceptable principal?
-    /// 2. Is the certificate of the appropriate type?
-    /// 3. Is the certificate within its valid duration?
-    /// 4. Is the certificate signed by one of the `allowedAuthoritySigningKeys`?
-    /// 5. Is the certificate attesting to any critical option that is not supported by this implementation?
+    /// 1. The certificate is signed by one of `allowedAuthoritySigningKeys` with a valid signature.
+    /// 2. The certificate matches the expected `type`.
+    /// 3. The certificate attests to `principal` (or has an empty ``validPrincipals`` list).
+    /// 4. The current time falls within the certificate's validity window.
+    /// 5. Every critical option on the certificate appears in `acceptableCriticalOptions`.
     ///
-    /// If all of the above tests pass, this function will return the values of the acceptable critical options.
-    /// These values will not have been validated: validating them is the responsibility of the caller of this
-    /// function, and failure to do so may lead to critical security flaws.
+    /// When all checks pass, this method returns the certificate's critical options. It doesn't
+    /// validate the option values; you must validate them yourself to avoid security flaws.
     ///
-    /// If any of the above tests fail, this function will throw an error.
-    ///
-    /// - parameters:
-    ///     - principal: The principal that this certificate must be attesting to. Either the
-    ///         username the user asked for, or the hostname to which we connected.
-    ///     - type: The type of certificate this must be.
-    ///     - allowedAuthoritySigningKeys: The signing keys of the certificate authorities trusted by this
-    ///         implementation.
-    ///     - acceptableCriticalOptions: The critical options understood by this implementation that will be validated
-    ///         separately from this function.
-    /// - returns: The values of the supported critical options.
-    /// - throws: If the certifiate fails to validate.
+    /// - Parameters:
+    ///   - principal: The principal that this certificate must attest to (the requested username or
+    ///     the connected hostname).
+    ///   - type: The expected certificate type.
+    ///   - allowedAuthoritySigningKeys: The signing keys of trusted certificate authorities.
+    ///   - acceptableCriticalOptions: The critical options that your implementation understands and
+    ///     validates after this method returns.
+    /// - Returns: The certificate's critical options.
+    /// - Throws: ``NIOSSHError`` if the certificate fails validation.
     public func validate(
         principal: String,
         type: CertificateType,
@@ -409,15 +399,11 @@ extension NIOSSHCertifiedPublicKey: CustomDebugStringConvertible {
 }
 
 extension NIOSSHCertifiedPublicKey {
-    /// A ``NIOSSHCertifiedPublicKey/CertificateType`` defines the type of a given certificate.
+    /// The role authorized by an SSH certificate.
     ///
-    /// In SSH there are essentially two types in standard use: ``NIOSSHCertifiedPublicKey/CertificateType/user``
-    /// and ``NIOSSHCertifiedPublicKey/CertificateType/host``. Certificates of type
-    /// ``NIOSSHCertifiedPublicKey/CertificateType/user`` identify a user, while certificates of
-    /// type ``NIOSSHCertifiedPublicKey/CertificateType/host`` identify a host.
-    ///
-    /// For extensibility purposes this is not defined as an enumeration, but instead as a `RawRepresentable` type
-    /// wrapping the base type.
+    /// Standard SSH uses two types: ``NIOSSHCertifiedPublicKey/CertificateType/user`` to identify a
+    /// user and ``NIOSSHCertifiedPublicKey/CertificateType/host`` to identify a host. For
+    /// extensibility, this type is `RawRepresentable` rather than an enumeration.
     public struct CertificateType: RawRepresentable, Sendable {
         public var rawValue: UInt32
 
@@ -449,24 +435,11 @@ extension NIOSSHCertifiedPublicKey.CertificateType: CustomStringConvertible {
 }
 
 extension NIOSSHCertifiedPublicKey {
-    /// `NIOSSHCertifiedPublicKey` is a struct backed by a class. We do this for a few reasons:
+    /// Heap-allocated copy-on-write storage for `NIOSSHCertifiedPublicKey`.
     ///
-    /// 1. The object is otherwise very large, 153 bytes! This is a lot of copying to do if it's passed
-    ///     around: it'll inevitably get spilled to the stack each time.
-    /// 2. The object contains 8 references, which is a lot. Each copy incurs 8 refcount operations, which is
-    ///     way too high for copying this around by value.
-    /// 3. This type would risk being self-referential. As this can be the backing type of a `NIOSSHPublicKey`,
-    ///     but also _contains_ `NIOSSHPublicKey`s, at a certain point something must become an indirect type
-    ///     in order to safely achieve that goal. Given that this type has decent performance reasons to want to
-    ///     be heap-allocated, it may as well be this type that incurs that cost.
-    ///
-    /// By-and-large these objects aren't transient: they're created and used to verify a user or host, being passed through
-    /// several methods including out through virtual method boundaries into user code. This more-than-justifies the allocation
-    /// cost of creating them: heck, they need to allocate multiple times to be created for all their arrays and dictionaries.
-    /// They are also very-rarely mutated: when they are, that mutation is done in the service of trying to actually build an
-    /// SSH CA, and so the odds of them being uniquely owned are very high. Thus, the CoW costs are low.
-    ///
-    /// This all justifies moving this type into class-backed storage.
+    /// Backing the struct with a class avoids copying a 153-byte value with 8 reference-counted
+    /// fields on every pass, and breaks the recursive reference cycle with `NIOSSHPublicKey`.
+    /// Certified keys are long-lived and rarely mutated, so copy-on-write overhead stays low.
     fileprivate final class Backing {
         fileprivate var nonce: ByteBuffer
         fileprivate var serial: UInt64

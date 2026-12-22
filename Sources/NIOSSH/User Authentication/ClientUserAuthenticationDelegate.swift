@@ -14,26 +14,22 @@
 
 import NIOCore
 
-/// A ``NIOSSHClientUserAuthenticationDelegate`` is an object that can provide a sequence of
-/// SSH user authentication methods based on the the acceptable list from the server.
+/// A delegate that supplies a sequence of SSH user authentication offers based on the methods a server accepts.
 ///
-/// This protocol defines the interface that will be used by the user authentication state
-/// machine to move forward with challenges. Implementers of this protocol are free to take
-/// time to actually get responses: for example, for password authentication it is possible
-/// that the application would like to provide a user-interactive password prompt. This is
-/// enabled by allowing implementers to satisfy a promise, rather than requiring that they
-/// synchronously provide a response.
+/// The user authentication state machine uses ``NIOSSHClientUserAuthenticationDelegate`` to advance
+/// through authentication challenges. Because you respond by completing an `EventLoopPromise`, your
+/// implementation can perform asynchronous work --- such as prompting someone for a password ---
+/// rather than responding synchronously.
 public protocol NIOSSHClientUserAuthenticationDelegate {
-    /// Called when ``NIOSSH`` would like to attempt to offer a new authentication method.
+    /// Requests the next user authentication offer to send to the server.
     ///
-    /// The callback is provided the authentication methods that the server is willing to accept in
-    /// `availableMethods`. The delegate needs to provide an authentication offer by completing
-    /// `nextChallengePromise`. If no further authentication offers are available (perhaps because the server
-    /// has rejected them all) then this promise should be failed, which will terminate connection establishment.
+    /// SwiftNIO SSH calls this method with the authentication methods the server accepts in
+    /// `availableMethods`. Complete `nextChallengePromise` with the next authentication offer, or
+    /// fail it if no more offers are available (which ends connection establishment).
     ///
-    /// - parameters:
-    ///     - availableMethods: The authentication methods the server is willing to accept.
-    ///     - nextChallengePromise: An `EventLoopPromise` to be fulfilled with the next authentication offer.
+    /// - Parameters:
+    ///   - availableMethods: The authentication methods the server accepts.
+    ///   - nextChallengePromise: An `EventLoopPromise` to fulfill with the next authentication offer.
     func nextAuthenticationType(
         availableMethods: NIOSSHAvailableUserAuthenticationMethods,
         nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>

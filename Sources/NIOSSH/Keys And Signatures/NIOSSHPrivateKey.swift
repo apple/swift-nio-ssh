@@ -23,11 +23,11 @@ import Foundation
 
 /// An SSH private key.
 ///
-/// This object identifies a single SSH entity, usually a server. It is used as part of the SSH handshake and key exchange process,
-/// and is also presented to clients that want to validate that they are communicating with the appropriate server. Clients use
-/// this key to sign data in order to validate their identity as part of user auth.
+/// Identifies a single SSH entity, usually a server or client. Servers present the corresponding
+/// public key during the SSH handshake and key exchange, and clients use this key to sign user
+/// authentication data.
 ///
-/// Users cannot do much with this key other than construct it, but NIO uses it internally.
+/// You construct this key and pass it to SwiftNIO SSH; the library performs signing internally.
 public struct NIOSSHPrivateKey: Sendable {
     /// The actual key structure used to perform the key operations.
     internal var backingKey: BackingKey
@@ -149,7 +149,7 @@ extension NIOSSHPrivateKey {
 }
 
 extension NIOSSHPrivateKey {
-    /// Obtains the public key for a corresponding private key.
+    /// The public key corresponding to this private key.
     public var publicKey: NIOSSHPublicKey {
         switch self.backingKey {
         case .ed25519(let privateKey):

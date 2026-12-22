@@ -14,51 +14,61 @@
 
 import NIOCore
 
-/// The various channel options specific to `SSHChildChannel`s.
+/// Channel options specific to SSH child channels.
 ///
-/// Please note that some of NIO's regular `ChannelOptions` are valid on `SSHChildChannel`s.
+/// Some standard NIO `ChannelOptions` are also valid on `SSHChildChannel` instances.
 public struct SSHChildChannelOptions: Sendable {
-    /// See: ``SSHChildChannelOptions/Types/LocalChannelIdentifierOption``.
+    /// An option that queries the locally assigned channel number.
+    ///
+    /// See ``SSHChildChannelOptions/Types/LocalChannelIdentifierOption``.
     public static let localChannelIdentifier: SSHChildChannelOptions.Types.LocalChannelIdentifierOption = .init()
 
-    /// See: ``SSHChildChannelOptions/Types/RemoteChannelIdentifierOption``.
+    /// An option that queries the channel number assigned by the remote peer.
+    ///
+    /// See ``SSHChildChannelOptions/Types/RemoteChannelIdentifierOption``.
     public static let remoteChannelIdentifier: SSHChildChannelOptions.Types.RemoteChannelIdentifierOption = .init()
 
-    /// See: ``SSHChildChannelOptions/Types/SSHChannelTypeOption``.
+    /// An option that queries the SSH channel type.
+    ///
+    /// See ``SSHChildChannelOptions/Types/SSHChannelTypeOption``.
     public static let sshChannelType: SSHChildChannelOptions.Types.SSHChannelTypeOption = .init()
 
-    /// See: ``SSHChildChannelOptions/Types/PeerMaximumMessageLengthOption``.
+    /// An option that queries the maximum packet size reported by the remote peer.
+    ///
+    /// See ``SSHChildChannelOptions/Types/PeerMaximumMessageLengthOption``.
     public static let peerMaximumMessageLength: SSHChildChannelOptions.Types.PeerMaximumMessageLengthOption = .init()
 }
 
 extension SSHChildChannelOptions {
-    /// Types for the ``SSHChildChannelOptions``.
+    /// A namespace for SSH child channel option types.
+    ///
+    /// Contains the concrete `ChannelOption` types exposed through ``SSHChildChannelOptions``.
     public enum Types: Sendable {}
 }
 
 extension SSHChildChannelOptions.Types {
-    /// ``SSHChildChannelOptions/Types/LocalChannelIdentifierOption`` allows users to query the channel number assigned locally for a given channel.
+    /// An option that queries the locally assigned channel number for a channel.
     public struct LocalChannelIdentifierOption: ChannelOption, Sendable {
         public typealias Value = UInt32
 
         public init() {}
     }
 
-    /// ``SSHChildChannelOptions/Types/RemoteChannelIdentifierOption`` allows users to query the channel number assigned by the remote peer for a given channel.
+    /// An option that queries the channel number assigned by the remote peer for a channel.
     public struct RemoteChannelIdentifierOption: ChannelOption, Sendable {
         public typealias Value = UInt32?
 
         public init() {}
     }
 
-    /// ``SSHChildChannelOptions/Types/SSHChannelTypeOption`` allows users to query the type of the channel they're currently using.
+    /// An option that queries the SSH channel type for a channel.
     public struct SSHChannelTypeOption: ChannelOption, Sendable {
         public typealias Value = SSHChannelType
 
         public init() {}
     }
 
-    /// ``SSHChildChannelOptions/Types/PeerMaximumMessageLengthOption`` allows users to query the maximum packet size value reported by the remote peer for a given channel.
+    /// An option that queries the maximum packet size reported by the remote peer for a channel.
     public struct PeerMaximumMessageLengthOption: ChannelOption, Sendable {
         public typealias Value = UInt32
 

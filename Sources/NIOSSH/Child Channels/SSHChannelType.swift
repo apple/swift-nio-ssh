@@ -14,31 +14,29 @@
 
 import NIOCore
 
-/// ``SSHChannelType`` represents the type of a single SSH channel.
+/// The type of an SSH channel.
 ///
-/// SSH Channels are always one of a number of types. The most common type is ``SSHChannelType/session``, which
-/// encompasses remote execution of a program, whether that be a single binary, a shell, a subsystem,
-/// or something else.
+/// Every SSH channel has one of several types. The most common is ``SSHChannelType/session``,
+/// which represents running a remote program, shell, or subsystem.
 ///
-/// Other major types include X11 channels (not supported by swift-nio-ssh), direct TCP/IP (for
-/// forwarding a connection from the SSH client to the SSH server) and forwarded TCP/IP (for forwarding
-/// a connection from a socket the server was listening on on behalf the client).
+/// Other major types include X11 channels (not supported by `swift-nio-ssh`), direct TCP/IP (for
+/// forwarding a connection from the SSH client to the SSH server), and forwarded TCP/IP (for
+/// forwarding a connection accepted on a server listening socket on behalf of the client).
 ///
-/// Some channel types have associated metadata. That metadata can be retrieved from SSH channels using
-/// channel options.
+/// Retrieve metadata associated with a channel type using channel options.
 public enum SSHChannelType: Equatable, Sendable {
-    /// A "session" is remote execution of a program.
+    /// A session channel that runs a remote program, shell, or subsystem.
     case session
 
-    /// "Direct TCP/IP" is a request from the client to the server to open an outbound connection.
+    /// A direct TCP/IP channel requesting that the server open an outbound connection.
     case directTCPIP(DirectTCPIP)
 
-    /// "Forwarded TCP/IP" is a connection that was accepted from a listening socket and is being forwarded to the client.
+    /// A forwarded TCP/IP channel carrying a connection accepted on a listening socket to the client.
     case forwardedTCPIP(ForwardedTCPIP)
 }
 
 extension SSHChannelType {
-    /// ``SSHChannelType/DirectTCPIP`` is a request from the client to the server to open an outbound connection.
+    /// Metadata for a client request asking the server to open an outbound TCP connection.
     public struct DirectTCPIP: Equatable, Sendable {
         /// The target host for the forwarded TCP connection.
         public var targetHost: String
@@ -73,13 +71,12 @@ extension SSHChannelType {
 }
 
 extension SSHChannelType {
-    /// ``SSHChannelType/ForwardedTCPIP`` is a connection that was accepted from a listening socket on the
-    /// server and is being forwarded to the client.
+    /// Metadata for a connection accepted on a server listening socket and forwarded to the client.
     public struct ForwardedTCPIP: Equatable, Sendable {
-        /// The host the remote peer connected to. This should be identical to the one that was requested.
+        /// The host the remote peer connected to, matching the requested listening host.
         public var listeningHost: String
 
-        /// The port on which the proxy is listening, and to which the remote peer connected.
+        /// The port on which the server listens and to which the remote peer connected.
         public var listeningPort: Int {
             get {
                 Int(self._listeningPort)

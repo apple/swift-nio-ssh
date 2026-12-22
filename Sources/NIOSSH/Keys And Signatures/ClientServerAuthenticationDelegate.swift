@@ -14,18 +14,19 @@
 
 import NIOCore
 
-/// A ``NIOSSHClientServerAuthenticationDelegate`` is an object that can validate whether
-/// a server host key is trusted.
+/// A delegate that validates whether a client trusts a server's host key.
 ///
-/// When an SSH connection is performing key exchange, the SSH server will send over its host
-/// key. This should be validated by the client before the connection proceeds. This callback
-/// allows clients to perform that validation.
+/// During SSH key exchange, the server sends its host key. Implement
+/// ``NIOSSHClientServerAuthenticationDelegate`` to validate that host key before the connection
+/// proceeds.
 public protocol NIOSSHClientServerAuthenticationDelegate {
-    /// Invoked to validate a specific host key. Implementations should succeed the `validationCompletePromise`
-    /// if they trust the host key, or fail it if they do not.
+    /// Validates whether the client trusts the server's host key.
     ///
-    /// - parameters:
-    ///      - hostKey: The host key presented by the server
-    ///      - validationCompletePromise: A promise that must be succeeded or failed based on whether the host key is trusted.
+    /// Succeed `validationCompletePromise` if you trust `hostKey`, or fail it if you don't.
+    ///
+    /// - Parameters:
+    ///   - hostKey: The host key that the server presented.
+    ///   - validationCompletePromise: A promise to succeed or fail based on whether the host key
+    ///     is trusted.
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>)
 }

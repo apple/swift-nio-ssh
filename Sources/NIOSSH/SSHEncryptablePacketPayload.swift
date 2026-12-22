@@ -14,13 +14,11 @@
 
 import NIOCore
 
-/// An SSH payload that can be encrypted.
+/// An opaque SSH payload ready for encryption.
 ///
-/// This type exists to be used by `NIOSSHTransportProtection` implementations.
-/// It allows the transport protection code to handle serializing the data, without
-/// exposing too many of the internals of swift-nio-ssh to these types.
-///
-/// This type is entirely opaque to the user: all it can do is be serialized.
+/// ``NIOSSHTransportProtection`` implementations serialize ``NIOSSHEncryptablePayload`` using
+/// `ByteBuffer.writeEncryptablePayload(_:)` without accessing internal `swift-nio-ssh` message
+/// types.
 public struct NIOSSHEncryptablePayload: Sendable {
     fileprivate var message: SSHMessage
 
@@ -30,7 +28,7 @@ public struct NIOSSHEncryptablePayload: Sendable {
 }
 
 extension ByteBuffer {
-    /// Write an encryptable payload to this `ByteBuffer`.
+    /// Writes an encryptable SSH payload to this buffer.
     public mutating func writeEncryptablePayload(_ payload: NIOSSHEncryptablePayload) -> Int {
         self.writeSSHMessage(payload.message)
     }

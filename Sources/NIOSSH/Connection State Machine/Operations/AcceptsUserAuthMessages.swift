@@ -20,12 +20,12 @@ protocol AcceptsUserAuthMessages: _NIOSSHSendableMetatype {
     var role: SSHConnectionRole { get }
 }
 
-/// This event indicates that server wants us to display the following message to the end user.
+/// An event carrying an authentication banner message from the server.
 public struct NIOUserAuthBannerEvent: Hashable, Sendable {
-    /// The message to be displayed to end user
+    /// The banner message to display during authentication.
     public var message: String
 
-    /// The tag  identifying the language used for `message`, following RFC 3066
+    /// The RFC 3066 language tag for the banner message.
     public var languageTag: String
 
     public init(message: String, languageTag: String) {
@@ -34,7 +34,7 @@ public struct NIOUserAuthBannerEvent: Hashable, Sendable {
     }
 }
 
-/// This event indicates that server accepted our response to authentication challenge. The SSH session can be considered active after this point.
+/// An event indicating that the server accepted the authentication challenge and the SSH session is active.
 public struct UserAuthSuccessEvent: Hashable, Sendable {
     public init() {}
 }
@@ -87,9 +87,9 @@ extension AcceptsUserAuthMessages {
         }
     }
 
-    /// We've received a user auth success message.
+    /// Processes a user authentication success message from the remote peer.
     ///
-    /// If this method completes without throwing, user auth has completed.
+    /// If this method completes without throwing, user authentication is complete.
     mutating func receiveUserAuthSuccess() throws -> SSHConnectionStateMachine.StateMachineInboundProcessResult {
         try self.userAuthStateMachine.receiveUserAuthSuccess()
         return .event(UserAuthSuccessEvent())
