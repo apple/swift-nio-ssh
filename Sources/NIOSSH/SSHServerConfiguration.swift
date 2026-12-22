@@ -59,7 +59,7 @@ public struct SSHServerConfiguration {
     /// The maximum number of authentication requests the server processes per connection before disconnecting the client.
     ///
     /// Counts every `SSH_MSG_USERAUTH_REQUEST` message, including authentication probes. Defaults
-    /// to `1024`; set to `Int.max` to effectively turn off the limit. This value must be positive:
+    /// to `1024`; set to `Int.max` to effectively disable the limit. This value must be positive:
     /// `0` or less disconnects every client on its first request.
     public var maxAuthAttempts: Int? = nil
 

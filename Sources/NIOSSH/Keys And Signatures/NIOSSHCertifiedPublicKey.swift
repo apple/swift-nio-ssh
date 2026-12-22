@@ -173,7 +173,7 @@ public struct NIOSSHCertifiedPublicKey {
         }
     }
 
-    /// Noncritical extensions that turn on additional features for a certified key.
+    /// Noncritical extensions that enable extra features for a certified key.
     ///
     /// Implementations can safely ignore unrecognized extensions. SwiftNIO SSH doesn't act on
     /// extensions; your application is responsible for handling them.

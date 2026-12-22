@@ -24,7 +24,7 @@ public enum Constants: Sendable {
     /// The smallest configurable channel maximum packet size.
     ///
     /// RFC 4253 §6.1 requires every implementation to process an uncompressed payload of 32,768
-    /// bytes, so advertising less claims the peer can't handle a spec-compliant peer.
+    /// bytes, so advertising less claims this endpoint can't handle a spec-compliant peer.
     static let minimumChannelPacketSize: Int = 32768
 
     /// Headroom, in bytes, for SSH binary packet framing and padding around a maximum-size payload.

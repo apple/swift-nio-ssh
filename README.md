@@ -100,7 +100,7 @@ A `session` channel represents running a command. Inbound user events communicat
 - `SSHChannelRequestEvent.ExitStatus`: Signals that the remote command exited and reports its exit code.
 - `SSHChannelRequestEvent.ExitSignal`: Signals that a signal terminated the remote command and identifies that signal.
 - `SSHChannelRequestEvent.SignalRequest`: Sends a signal to the remote command.
-- `SSHChannelRequestEvent.LocalFlowControlRequest`: Indicates whether the client can perform Ctrl-Q/Ctrl-S flow control itself.
+- `SSHChannelRequestEvent.LocalFlowControlRequest`: Indicates whether the client can perform Control-Q/Control-S flow control itself.
 - `SSHChannelRequestEvent.WindowChangeRequest`: Reports a change in the client's terminal window size to the allocated pseudo-terminal.
 - `SSHChannelRequestEvent.SubsystemRequest`: Requests a specific subsystem, whose meaning depends on your use case.
 
@@ -113,7 +113,7 @@ Each event also has a `wantReply` field that indicates whether the request needs
 
 ### Half-closure
 
-The SSH protocol uses half-closure extensively on child channels. NIO `Channel` instances turn off half-closure support by default, and SwiftNIO SSH preserves that default. However, leaving half-closure off causes SSH child channels to behave unexpectedly, so turn on half-closure support on all child channels:
+The SSH protocol uses half-closure extensively on child channels. NIO `Channel` instances disable half-closure support by default, and SwiftNIO SSH preserves that default. However, leaving half-closure disabled causes SSH child channels to behave unexpectedly, so enable half-closure support on all child channels:
 
 ```swift
 channel.setOption(ChannelOptions.allowRemoteHalfClosure, true)

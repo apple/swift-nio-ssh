@@ -15,7 +15,7 @@ import NIOCore
 
 /// A delegate that an SSH server uses to handle SSH global requests.
 ///
-/// Global requests manage connection-wide SSH resources. Currently, ``GlobalRequestDelegate``
+/// Global requests manage connection-wide SSH resources. ``GlobalRequestDelegate``
 /// supports TCP port forwarding requests, letting a client ask the server to listen on a port on
 /// its behalf.
 ///

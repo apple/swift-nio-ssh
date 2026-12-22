@@ -38,7 +38,7 @@ final class SSHChildChannel {
     /// A buffer of pending inbound reads delivered from the parent channel.
     private var pendingReads: CircularBuffer<PendingContent> = CircularBuffer(initialCapacity: 8)
 
-    /// A Boolean value that indicates whether automatic reading is on.
+    /// A Boolean value that indicates whether automatic reading is enabled.
     ///
     /// By default, `SSHChildChannel` instances inherit their `autoRead` setting from their parent.
     private var autoRead: Bool

@@ -109,7 +109,7 @@ extension SSHTerminalModes {
         /// Toggles the flushing of terminal output.
         public static let VDISCARD = Opcode(rawValue: 18)
 
-        /// The ignore-parity flag (`0` for false, `1` for true).
+        /// The ignore-parity flag (0 for false, 1 for true).
         public static let IGNPAR = Opcode(rawValue: 30)
 
         /// Mark parity and framing errors.
@@ -151,7 +151,9 @@ extension SSHTerminalModes {
         /// Canonicalize input lines.
         public static let ICANON = Opcode(rawValue: 51)
 
-        /// Enables input and output of uppercase characters by preceding their lowercase equivalents with a backslash (`\`).
+        /// Enables input and output of uppercase characters by preceding their lowercase equivalents with a backslash.
+        ///
+        /// Uses `\` as the escape prefix.
         public static let XCASE = Opcode(rawValue: 52)
 
         /// Enable echoing.

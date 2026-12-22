@@ -301,7 +301,7 @@ extension NIOSSHError {
         /// The remote peer refused a global request.
         public static let globalRequestRefused: ErrorType = .init(.globalRequestRefused)
 
-        /// The remote peer sent an “unimplemented” message indicating it doesn't support a sent message.
+        /// The remote peer sent an “unimplemented” message indicating it doesn't support a message from this endpoint.
         public static let remotePeerDoesNotSupportMessage: ErrorType = .init(.remotePeerDoesNotSupportMessage)
 
         /// The peer sent a host key that doesn't match the algorithm negotiated during key exchange.
