@@ -751,6 +751,136 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
+    private func makeKeyExchangePair(
+        protectionSchemes: [NIOSSHTransportProtection.Type]
+    ) -> (client: SSHKeyExchangeStateMachine, server: SSHKeyExchangeStateMachine) {
+        let allocator = ByteBufferAllocator()
+        let loop = EmbeddedEventLoop()
+        let client = SSHKeyExchangeStateMachine(
+            allocator: allocator,
+            loop: loop,
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
+            remoteVersion: Constants.version,
+            protectionSchemes: protectionSchemes,
+            previousSessionIdentifier: nil
+        )
+        let server = SSHKeyExchangeStateMachine(
+            allocator: allocator,
+            loop: loop,
+            role: .server(.init(hostKeys: [.init(ed25519Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())),
+            remoteVersion: Constants.version,
+            protectionSchemes: protectionSchemes,
+            previousSessionIdentifier: nil
+        )
+        return (client, server)
+    }
+
+    private func assertClientRejectsServerKeyExchange(
+        protectionSchemes: [NIOSSHTransportProtection.Type],
+        modifyServerMessage: (inout SSHMessage.KeyExchangeMessage) -> Void,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        var (client, server) = self.makeKeyExchangePair(protectionSchemes: protectionSchemes)
+        var serverMessage = server.createKeyExchangeMessage()
+        modifyServerMessage(&serverMessage)
+        client.send(keyExchange: client.createKeyExchangeMessage())
+
+        XCTAssertThrowsError(try client.handle(keyExchange: serverMessage), file: file, line: line) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure, file: file, line: line)
+        }
+    }
+
+    func testAEADOnlyKeyExchangeAdvertisesCompatibilityMACs() throws {
+        let (client, _) = self.makeKeyExchangePair(protectionSchemes: [AES128GCMOpenSSHTransportProtection.self])
+        let clientMessage = client.createKeyExchangeMessage()
+        XCTAssertEqual(["aes128-gcm@openssh.com"], clientMessage.encryptionAlgorithmsClientToServer)
+        XCTAssertEqual(["aes128-gcm@openssh.com"], clientMessage.encryptionAlgorithmsServerToClient)
+        XCTAssertEqual(["hmac-sha2-256"], clientMessage.macAlgorithmsClientToServer)
+        XCTAssertEqual(["hmac-sha2-256"], clientMessage.macAlgorithmsServerToClient)
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testMixedAEADAndExplicitMACKeyExchangeOmitsCompatibilityMAC() throws {
+        let (client, _) = self.makeKeyExchangePair(protectionSchemes: [
+            AES128GCMOpenSSHTransportProtection.self,
+            UnusedETMTestTransportProtection.self,
+        ])
+        let clientMessage = client.createKeyExchangeMessage()
+        XCTAssertEqual(
+            ["aes128-gcm@openssh.com", "unused-etm-cipher"],
+            clientMessage.encryptionAlgorithmsClientToServer
+        )
+        XCTAssertEqual(
+            ["aes128-gcm@openssh.com", "unused-etm-cipher"],
+            clientMessage.encryptionAlgorithmsServerToClient
+        )
+        XCTAssertEqual(["hmac-sha2-512-etm@openssh.com"], clientMessage.macAlgorithmsClientToServer)
+        XCTAssertEqual(["hmac-sha2-512-etm@openssh.com"], clientMessage.macAlgorithmsServerToClient)
+    }
+
+    func testAEADNegotiatesWhenDirectionalMACListsDiffer() throws {
+        var (client, server) = self.makeKeyExchangePair(protectionSchemes: [AES128GCMOpenSSHTransportProtection.self])
+        var serverMessage = server.createKeyExchangeMessage()
+        serverMessage.macAlgorithmsClientToServer = ["hmac-sha2-256"]
+        serverMessage.macAlgorithmsServerToClient = ["hmac-sha2-512-etm@openssh.com"]
+
+        let clientMessage = client.createKeyExchangeMessage()
+        client.send(keyExchange: clientMessage)
+        let ecdhInit = try assertGeneratesECDHKeyExchangeInit(client.handle(keyExchange: serverMessage))
+        client.send(keyExchangeInit: ecdhInit)
+
+        server.send(keyExchange: serverMessage)
+        try self.assertGeneratesNoMessage(server.handle(keyExchange: clientMessage))
+        let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(server.handle(keyExchangeInit: ecdhInit))
+        XCTAssertNoThrow(try server.send(keyExchangeReply: ecdhReply))
+        _ = server.sendNewKeys()
+
+        try self.assertGeneratesNewKeysSynchronously(client.handle(keyExchangeReply: ecdhReply))
+        let clientOutboundProtection = client.sendNewKeys()
+        let clientInboundProtection = try assertNoThrowWithValue(client.handleNewKeys())
+
+        XCTAssertTrue(clientInboundProtection === clientOutboundProtection)
+        XCTAssertTrue(clientInboundProtection is AES128GCMOpenSSHTransportProtection)
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testNonAEADNegotiationRejectsAsymmetricMACResults() throws {
+        self.assertClientRejectsServerKeyExchange(
+            protectionSchemes: [
+                SelectedCipherFirstMACTestTransportProtection.self,
+                SelectedCipherSupportedMACTestTransportProtection.self,
+            ]
+        ) { serverMessage in
+            serverMessage.macAlgorithmsClientToServer = ["first-mac"]
+            serverMessage.macAlgorithmsServerToClient = ["supported-mac"]
+        }
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testNonAEADNegotiationRejectsDisjointMACLists() throws {
+        self.assertClientRejectsServerKeyExchange(
+            protectionSchemes: [SelectedCipherSupportedMACTestTransportProtection.self]
+        ) { serverMessage in
+            serverMessage.macAlgorithmsClientToServer = ["first-mac"]
+            serverMessage.macAlgorithmsServerToClient = ["first-mac"]
+        }
+    }
+
+    func testAsymmetricTransportProtectionNegotiationFails() throws {
+        self.assertClientRejectsServerKeyExchange(
+            protectionSchemes: [
+                AES128GCMOpenSSHTransportProtection.self,
+                AES256GCMOpenSSHTransportProtection.self,
+            ]
+        ) { serverMessage in
+            serverMessage.encryptionAlgorithmsClientToServer = ["aes128-gcm@openssh.com"]
+            serverMessage.encryptionAlgorithmsServerToClient = ["aes256-gcm@openssh.com"]
+        }
+    }
+
     func testWeNegotiateTheClientsFirstPreference() throws {
         // Happy path key exchange test, but where the client would prefer AES128 and the server would prefer AES256.
         // We expect AES128, but the negotiation should be smooth.
