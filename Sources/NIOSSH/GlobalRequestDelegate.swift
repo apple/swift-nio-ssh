@@ -62,7 +62,7 @@ public enum GlobalRequest: Sendable {
 
     /// The data returned in a successful response to a TCP forwarding request.
     public struct TCPForwardingResponse: Hashable, Sendable {
-        /// The port that the server bound when the client requested port `0`, or `nil` otherwise.
+        /// The port that the server bound when the client requested port 0, or nil otherwise.
         public var boundPort: Int?
 
         public init(boundPort: Int?) {

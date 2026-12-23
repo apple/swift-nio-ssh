@@ -1342,9 +1342,9 @@ extension ByteBuffer {
     }
 
     mutating func writeAlgorithms(_ algorithms: [Substring]) -> Int {
-        /// Work around the lack of specialized `[Substring].join` since Swift 5.9:
-        ///
-        /// - See: https://github.com/apple/swift/issues/69883
+        // Work around the lack of specialized `[Substring].join` since Swift 5.9:
+        //
+        // - See: https://github.com/apple/swift/issues/69883
         var joinedAlgorithms: [UInt8] = []
         joinedAlgorithms.reserveCapacity(algorithms.reduce(0) { $0 + $1.count + 1 })
         var iterator = algorithms.makeIterator()

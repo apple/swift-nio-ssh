@@ -21,7 +21,7 @@ public enum SSHChannelRequestEvent: Sendable {
         /// A Boolean value that indicates whether the sender wants a reply to this PTY request.
         public var wantReply: Bool
 
-        /// The value of the `TERM` environment variable, such as “vt100”.
+        /// The value of the TERM environment variable, such as “vt100”.
         public var term: String
 
         /// The desired terminal width in characters.

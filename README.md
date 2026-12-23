@@ -21,9 +21,9 @@ SwiftNIO SSH        | Minimum Swift version
 `0.6.2  ..< 0.9.0`  | 5.6
 `0.9.0  ..< 0.9.2`  | 5.8
 `0.9.2  ..< 0.10.0` | 5.9
-`0.10.0 ... 0.12.0` | 5.10
+`0.10.0 ..< 0.12.0` | 5.10
 `0.12.0 ..< 0.13.0` | 6.0
-`0.13.0 ..<`        | 6.1
+`0.13.0 ...`        | 6.1
 
 ## Supported features
 
@@ -98,7 +98,7 @@ A `session` channel represents running a command. Inbound user events communicat
 - `SSHChannelRequestEvent.ShellRequest`: Requests that the server run the authenticated user's shell.
 - `SSHChannelRequestEvent.ExecRequest`: Requests that the server run a specific command.
 - `SSHChannelRequestEvent.ExitStatus`: Signals that the remote command exited and reports its exit code.
-- `SSHChannelRequestEvent.ExitSignal`: Signals that a signal terminated the remote command and identifies that signal.
+- `SSHChannelRequestEvent.ExitSignal`: Indicates that a signal terminated the remote command and identifies which signal.
 - `SSHChannelRequestEvent.SignalRequest`: Sends a signal to the remote command.
 - `SSHChannelRequestEvent.LocalFlowControlRequest`: Indicates whether the client can perform Control-Q/Control-S flow control itself.
 - `SSHChannelRequestEvent.WindowChangeRequest`: Reports a change in the client's terminal window size to the allocated pseudo-terminal.
@@ -116,7 +116,7 @@ Each event also has a `wantReply` field that indicates whether the request needs
 The SSH protocol uses half-closure extensively on child channels. NIO `Channel` instances disable half-closure support by default, and SwiftNIO SSH preserves that default. However, leaving half-closure disabled causes SSH child channels to behave unexpectedly, so enable half-closure support on all child channels:
 
 ```swift
-channel.setOption(ChannelOptions.allowRemoteHalfClosure, true)
+channel.setOption(ChannelOptions.allowRemoteHalfClosure, value: true)
 ```
 
 With this option set, standard NIO half-closure applies. When the remote peer sends EOF, the channel fires the inbound user event `ChannelEvent.inputClosed`. To send EOF yourself, call `close(mode: .output)`.
@@ -125,7 +125,7 @@ With this option set, standard NIO half-closure applies. When the remote peer se
 
 To manage user authentication, SwiftNIO SSH uses two delegate protocols: `NIOSSHClientUserAuthenticationDelegate` and `NIOSSHServerUserAuthenticationDelegate`. Provide an implementation of the appropriate delegate for your client or server.
 
-For clients, SwiftNIO SSH invokes `nextAuthenticationType(availableMethods:nextChallengePromise:)` on your delegate. The `availableMethods` parameter is an `NIOSSHAvailableUserAuthenticationMethods` value listing the methods the server accepts. Complete `nextChallengePromise` with an authentication request, or with `nil` when the client has no more methods to try.
+For clients, SwiftNIO SSH invokes `nextAuthenticationType(availableMethods:nextChallengePromise:)` on your delegate. The `availableMethods` parameter is an `NIOSSHAvailableUserAuthenticationMethods` value listing the methods the server accepts. Complete `nextChallengePromise` with an authentication offer, or with `nil` when the client has no more methods to try.
 
 For servers, your delegate provides a `supportedAuthenticationMethods` property listing the methods it supports. Each time a client sends an authentication request, SwiftNIO SSH invokes `requestReceived(request:responsePromise:)`. Because clients can issue authentication requests concurrently, this method can run in parallel. Succeed `responsePromise` with `.success`, `.failure`, or `.partialSuccess(remainingMethods:)` to require further challenges.
 
