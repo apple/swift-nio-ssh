@@ -262,7 +262,7 @@ extension NIOSSHError {
         /// The packet format is invalid.
         public static let invalidPacketFormat: ErrorType = .init(.invalidPacketFormat)
 
-        /// The remote peer violated an SSH protocol requirement.
+        /// Either endpoint violated an SSH protocol requirement.
         public static let protocolViolation: ErrorType = .init(.protocolViolation)
 
         /// Key exchange negotiation found no compatible algorithms.
@@ -289,7 +289,7 @@ extension NIOSSHError {
         /// An unrecognized packet type arrived from the remote peer.
         public static let unknownPacketType: ErrorType = .init(.unknownPacketType)
 
-        /// A global request was rejected because the peer doesn't support it.
+        /// This endpoint rejected an unsupported global request.
         public static let unsupportedGlobalRequest: ErrorType = .init(.unsupportedGlobalRequest)
 
         /// An unexpected response to a global request arrived from the remote peer.

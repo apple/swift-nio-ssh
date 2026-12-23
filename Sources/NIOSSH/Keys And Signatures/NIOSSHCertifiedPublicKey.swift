@@ -156,7 +156,7 @@ public struct NIOSSHCertifiedPublicKey {
     /// SSH doesn't enforce these options itself; instead, the validation API lets you specify which
     /// options your implementation checks.
     ///
-    /// The specification defines two critical options for
+    /// The specification defines two critical options, usable only for
     /// ``NIOSSHCertifiedPublicKey/CertificateType/user`` certificates:
     ///
     /// - `force-command`: A command that runs whenever this certificate authenticates a session,
@@ -435,11 +435,14 @@ extension NIOSSHCertifiedPublicKey.CertificateType: CustomStringConvertible {
 }
 
 extension NIOSSHCertifiedPublicKey {
-    /// Heap-allocated copy-on-write storage for `NIOSSHCertifiedPublicKey`.
+    /// Heap-allocated copy-on-write storage for a certified public key.
     ///
-    /// Backing the struct with a class avoids copying a 153-byte value with 8 reference-counted
-    /// fields on every pass, and breaks the recursive reference cycle with `NIOSSHPublicKey`.
-    /// Certified keys are long-lived and rarely mutated, so copy-on-write overhead stays low.
+    /// Backing `NIOSSHCertifiedPublicKey` with a class avoids copying a 153-byte value with 8
+    /// reference-counted fields on every pass and provides the heap indirection required because
+    /// `NIOSSHCertifiedPublicKey` both backs and contains `NIOSSHPublicKey` values. Because
+    /// certified keys are long-lived, already allocate storage for their collections, and are
+    /// rarely mutated outside uniquely owned certificate construction, placing indirection here
+    /// keeps allocation and copy-on-write overhead low.
     fileprivate final class Backing {
         fileprivate var nonce: ByteBuffer
         fileprivate var serial: UInt64

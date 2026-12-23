@@ -65,8 +65,8 @@ final class SSHChildChannel {
 
     /// A buffer of pending outbound messages for the parent channel.
     ///
-    /// Enqueuing writes here avoids message reordering when a single operation triggers multiple
-    /// outcalls.
+    /// Enqueuing writes here prevents reentrant outcalls from reordering messages or events when a
+    /// single operation triggers multiple outcalls.
     private var pendingWritesForMultiplexer: CircularBuffer<(SSHMessage, EventLoopPromise<Void>?)> = CircularBuffer(
         initialCapacity: 8
     )
