@@ -12,8 +12,4 @@
 //
 //===----------------------------------------------------------------------===//
 
-#if compiler(>=6.2)
 public typealias _NIOSSHSendableMetatype = SendableMetatype
-#else
-public typealias _NIOSSHSendableMetatype = Any
-#endif
