@@ -1130,6 +1130,55 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         XCTAssertEqual(harness.flushedMessages.last, .channelEOF(.init(recipientChannel: 1)))
     }
 
+    func testEOFStaysQueuedBehindDataUntilWindowAllowsIt() throws {
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeSucceededFuture(())
+        }
+
+        let channel = try XCTUnwrap(childChannel)
+        let channelID = try XCTUnwrap(self.assertChannelOpen(harness.flushedMessages.first))
+        try harness.multiplexer.receiveMessage(
+            self.openConfirmation(originalChannelID: channelID, peerChannelID: 1, initialWindowSize: 5)
+        )
+
+        var buffer = channel.allocator.buffer(capacity: 11)
+        buffer.writeString("hello world")
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(buffer)), promise: nil)
+
+        let eofComplete = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        channel.close(mode: .output).whenSuccess {
+            eofComplete.value = true
+        }
+
+        // A partial adjustment sends some data and leaves EOF queued.
+        try harness.multiplexer.receiveMessage(self.windowAdjust(peerChannelID: channelID, increment: 3))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertFalse(eofComplete.value)
+        XCTAssertNotEqual(harness.flushedMessages.last, .channelEOF(.init(recipientChannel: 1)))
+
+        // Exactly the remaining window sends the trailing data, then EOF.
+        try harness.multiplexer.receiveMessage(self.windowAdjust(peerChannelID: channelID, increment: 3))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertTrue(eofComplete.value)
+
+        var trailing = channel.allocator.buffer(capacity: 3)
+        trailing.writeString("rld")
+        XCTAssertEqual(
+            Array(harness.flushedMessages.suffix(2)),
+            [
+                .channelData(.init(recipientChannel: 1, data: trailing)),
+                .channelEOF(.init(recipientChannel: 1)),
+            ]
+        )
+    }
+
     func testWriteAfterEOFFails() throws {
         let readRecorder = ReadRecordingHandler()
         let harness = self.harnessForbiddingInboundChannels()
