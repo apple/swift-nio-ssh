@@ -58,6 +58,9 @@ final class SSHChildChannel {
     ///
     /// To correctly respect flushes, we deliberately withold data from the parent channel until this
     /// stream is flushed, at which time we deliver them all. This buffer holds the pending ones.
+    /// Set once output closure has been requested. EOF may still be queued behind a full window.
+    private var outputCloseRequested = false
+
     private var pendingWritesFromChannel: MarkedCircularBuffer<(PendingContent, EventLoopPromise<Void>?)> =
         MarkedCircularBuffer(initialCapacity: 8)
 
@@ -357,7 +360,7 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
 
         case .output:
-            guard !self.state.sentEOF else {
+            guard !self.outputCloseRequested, !self.state.sentEOF else {
                 promise?.fail(ChannelError.outputClosed)
                 return
             }
@@ -365,6 +368,7 @@ extension SSHChildChannel: Channel, ChannelCore {
             // Closing output turns into sending a frame.
             // This message needs to be buffered with the outbound I/O. It also counts as a flush (because
             // closing is normally not something that can be flushed).
+            self.outputCloseRequested = true
             self.pendingWritesFromChannel.append((.eof, promise))
             self.flush0()
             return
