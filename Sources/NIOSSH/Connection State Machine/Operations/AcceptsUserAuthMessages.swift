@@ -14,7 +14,7 @@
 
 import NIOCore
 
-protocol AcceptsUserAuthMessages: _NIOSSHSendableMetatype {
+protocol AcceptsUserAuthMessages: SendableMetatype {
     var userAuthStateMachine: UserAuthenticationStateMachine { get set }
 
     var role: SSHConnectionRole { get }
