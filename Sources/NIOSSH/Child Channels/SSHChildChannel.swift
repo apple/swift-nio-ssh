@@ -58,11 +58,11 @@ final class SSHChildChannel {
     ///
     /// To correctly respect flushes, we deliberately withold data from the parent channel until this
     /// stream is flushed, at which time we deliver them all. This buffer holds the pending ones.
-    /// Set once output closure has been requested. EOF may still be queued behind a full window.
-    private var outputCloseRequested = false
-
     private var pendingWritesFromChannel: MarkedCircularBuffer<(PendingContent, EventLoopPromise<Void>?)> =
         MarkedCircularBuffer(initialCapacity: 8)
+
+    /// Set once output closure has been requested. EOF may still be queued behind a full window.
+    private var outputCloseRequested = false
 
     /// A buffer of pending outbound messages for the parent channel.
     ///
