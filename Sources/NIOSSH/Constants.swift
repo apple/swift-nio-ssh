@@ -51,7 +51,7 @@ public enum Constants: Sendable {
     /// two stay coupled. Matches the multiplier used by OpenSSH.
     static let channelWindowSizePacketMultiple = 64
 
-    public static let bundledTransportProtectionSchemes: [(NIOSSHTransportProtection & _NIOSSHSendableMetatype).Type] =
+    public static let bundledTransportProtectionSchemes: [(NIOSSHTransportProtection & SendableMetatype).Type] =
         [
             AES256GCMOpenSSHTransportProtection.self, AES128GCMOpenSSHTransportProtection.self,
         ]
