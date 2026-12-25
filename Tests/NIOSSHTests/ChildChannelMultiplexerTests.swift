@@ -1221,6 +1221,319 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         }
     }
 
+    func testSendingEOFAfterReceivingEOF() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.syncOptions!.setOption(.allowRemoteHalfClosure, value: true)
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+
+        // The peer sends EOF first. Remote half-closure is allowed, so the channel stays open.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertTrue(channel.isActive)
+
+        // Now we send our own EOF. This is allowed, and the channel stays open.
+        XCTAssertNoThrow(try channel.close(mode: .output).wait())
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+        XCTAssertTrue(channel.isActive)
+
+        // Channel requests are still allowed once both sides have sent EOF.
+        channel.triggerUserOutboundEvent(
+            SSHChannelRequestEvent.ExecRequest(command: "uname", wantReply: false),
+            promise: nil
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelRequest(
+            harness.flushedMessage(2),
+            type: .exec("uname"),
+            recipientChannel: 1,
+            wantReply: false
+        )
+
+        // So is closing the channel.
+        let didClose = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        channel.close().whenComplete { _ in didClose.value = true }
+        XCTAssertEqual(harness.flushedMessages.count, 4)
+        self.assertChannelClose(harness.flushedMessage(3), recipientChannel: 1)
+        XCTAssertFalse(didClose.value)
+
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        XCTAssertTrue(didClose.value)
+        XCTAssertFalse(channel.isActive)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+    }
+
+    func testReceivingDataAfterBothEOFsFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.syncOptions!.setOption(.allowRemoteHalfClosure, value: true)
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel, then exchange EOFs: the peer's first, then ours.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertNoThrow(try channel.close(mode: .output).wait())
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+
+        // Data from the peer after its EOF is a protocol violation, so the channel closes.
+        var buffer = channel.allocator.buffer(capacity: 1024)
+        buffer.writeString("Hello from the unit tests!")
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.data(peerChannelID: channelID!, data: buffer)))
+
+        XCTAssertEqual(errorLogger.errors.count, 1)
+        XCTAssertEqual((errorLogger.errors.first as? NIOSSHError)?.type, .some(.protocolViolation))
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessage(2), recipientChannel: 1)
+        XCTAssertFalse(channel.isActive)
+    }
+
+    func testReceivingEOFAfterBothEOFsFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.syncOptions!.setOption(.allowRemoteHalfClosure, value: true)
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel, then exchange EOFs: the peer's first, then ours.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertNoThrow(try channel.close(mode: .output).wait())
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+
+        // A second EOF from the peer is a protocol violation, so the channel closes.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+
+        XCTAssertEqual(errorLogger.errors.count, 1)
+        XCTAssertEqual((errorLogger.errors.first as? NIOSSHError)?.type, .some(.protocolViolation))
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessage(2), recipientChannel: 1)
+        XCTAssertFalse(channel.isActive)
+    }
+
+    func testSendingEOFAfterBothEOFsFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.syncOptions!.setOption(.allowRemoteHalfClosure, value: true)
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel, then exchange EOFs: the peer's first, then ours.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertNoThrow(try channel.close(mode: .output).wait())
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+
+        // Sending a second EOF is a protocol violation: no EOF is sent, and the channel closes.
+        XCTAssertThrowsError(try channel.close(mode: .output).wait()) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .some(.protocolViolation))
+        }
+
+        XCTAssertEqual(errorLogger.errors.count, 1)
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessage(2), recipientChannel: 1)
+        XCTAssertFalse(channel.isActive)
+    }
+
+    func testDuplicateEOFFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+
+        // Send EOF. The peer hasn't sent its own, so the channel stays open.
+        XCTAssertNoThrow(try channel.close(mode: .output).wait())
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+        XCTAssertTrue(channel.isActive)
+
+        // A second EOF is a protocol violation: no EOF is sent, and the channel closes.
+        XCTAssertThrowsError(try channel.close(mode: .output).wait()) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .some(.protocolViolation))
+        }
+
+        XCTAssertEqual(errorLogger.errors.count, 1)
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessage(2), recipientChannel: 1)
+        XCTAssertFalse(channel.isActive)
+    }
+
+    func testQueuedEOFIsSentAfterReceivingEOF() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.syncOptions!.setOption(.allowRemoteHalfClosure, value: true)
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel. We set a 5 byte window size so that some of our data has to wait.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1, initialWindowSize: 5)
+            )
+        )
+
+        var buffer = channel.allocator.buffer(capacity: 10)
+        buffer.writeBytes(0..<10)
+
+        // Write 10 bytes and close our output. Only 5 bytes fit in the window: the rest of the data and the EOF
+        // queue behind it.
+        channel.write(SSHChannelData(type: .channel, data: .byteBuffer(buffer)), promise: nil)
+        let eofComplete = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        channel.close(mode: .output).whenSuccess {
+            eofComplete.value = true
+        }
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelData(
+            harness.flushedMessage(1),
+            data: buffer.getSlice(at: buffer.readerIndex, length: 5)!,
+            recipientChannel: 1
+        )
+        XCTAssertFalse(eofComplete.value)
+
+        // The peer's EOF arrives before the window opens.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(self.windowAdjust(peerChannelID: channelID!, increment: 10))
+        )
+        harness.multiplexer.parentChannelReadComplete()
+
+        // The rest of the data and our EOF are sent, and the channel stays open.
+        XCTAssertEqual(harness.flushedMessages.count, 4)
+        self.assertChannelData(
+            harness.flushedMessage(2),
+            data: buffer.getSlice(at: buffer.readerIndex + 5, length: 5)!,
+            recipientChannel: 1
+        )
+        self.assertEOF(harness.flushedMessage(3), recipientChannel: 1)
+        XCTAssertTrue(eofComplete.value)
+        XCTAssertTrue(channel.isActive)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+    }
+
     func testDuplicateCloseFails() throws {
         let harness = self.harnessForbiddingInboundChannels()
         defer {
