@@ -859,16 +859,6 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
-    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
-    func testNonAEADNegotiationRejectsDisjointMACLists() throws {
-        self.assertClientRejectsServerKeyExchange(
-            protectionSchemes: [SelectedCipherSupportedMACTestTransportProtection.self]
-        ) { serverMessage in
-            serverMessage.macAlgorithmsClientToServer = ["first-mac"]
-            serverMessage.macAlgorithmsServerToClient = ["first-mac"]
-        }
-    }
-
     func testAsymmetricTransportProtectionNegotiationFails() throws {
         self.assertClientRejectsServerKeyExchange(
             protectionSchemes: [

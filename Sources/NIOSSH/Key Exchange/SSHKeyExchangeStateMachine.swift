@@ -500,7 +500,7 @@ struct SSHKeyExchangeStateMachine {
 
         // OpenSSH-style AEAD schemes ignore MAC negotiation. Checking the first matching scheme
         // preserves configured order if a custom cipher name is registered more than once.
-        guard let firstMACName = firstCipherScheme.macName else {
+        if firstCipherScheme.macName == nil {
             return firstCipherScheme
         }
 
@@ -512,10 +512,6 @@ struct SSHKeyExchangeStateMachine {
             )
         else {
             throw NIOSSHError.keyExchangeNegotiationFailure
-        }
-
-        if firstMACName == mac {
-            return firstCipherScheme
         }
 
         // MAC negotiation is independent in RFC 4253; fail if the first mutual MAC has no registered
