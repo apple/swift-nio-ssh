@@ -61,6 +61,9 @@ final class SSHChildChannel {
     private var pendingWritesFromChannel: MarkedCircularBuffer<(PendingContent, EventLoopPromise<Void>?)> =
         MarkedCircularBuffer(initialCapacity: 8)
 
+    /// Set once output closure has been requested. EOF may still be queued behind a full window.
+    private var outputCloseRequested = false
+
     /// A buffer of pending outbound messages for the parent channel.
     ///
     /// This buffer exists to avoid message re-ordering issues when we make outcalls. Some messages
@@ -287,7 +290,7 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
         }
 
-        guard !self.state.sentEOF else {
+        guard !self.outputCloseRequested && !self.state.sentEOF else {
             promise?.fail(ChannelError.outputClosed)
             return
         }
@@ -357,9 +360,15 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
 
         case .output:
+            guard !self.outputCloseRequested && !self.state.sentEOF else {
+                promise?.fail(ChannelError.outputClosed)
+                return
+            }
+
             // Closing output turns into sending a frame.
             // This message needs to be buffered with the outbound I/O. It also counts as a flush (because
             // closing is normally not something that can be flushed).
+            self.outputCloseRequested = true
             self.pendingWritesFromChannel.append((.eof, promise))
             self.flush0()
             return
@@ -696,8 +705,9 @@ extension SSHChildChannel {
 
     /// Delivers all pending flushed writes to the parent channel.
     private func deliverPendingWrites() {
-        while self.pendingWritesFromChannel.hasMark, self.writabilityManager.windowSpaceOnNetwork > 0,
-            var write = self.pendingWritesFromChannel.first
+        while self.pendingWritesFromChannel.hasMark,
+            var write = self.pendingWritesFromChannel.first,
+            self.writabilityManager.windowSpaceOnNetwork > 0 || write.0.isEOF
         {
             let maxWriteLength = min(self.writabilityManager.windowSpaceOnNetwork, Int(self.peerMaxMessageSize))
             let (actualWrite, excess) = write.0.trim(maxLength: maxWriteLength)
@@ -1212,6 +1222,13 @@ extension SSHChildChannel {
             // Ok, gotta trim.
             let prefix = SSHChannelData(type: channelData.type, data: channelData.data.slicePrefix(maxLength))
             return (trimmed: .data(prefix), excess: .data(channelData))
+        }
+
+        var isEOF: Bool {
+            if case .eof = self {
+                return true
+            }
+            return false
         }
     }
 }
