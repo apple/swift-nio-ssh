@@ -1269,6 +1269,679 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         }
     }
 
+    func testCloseFailsUnflushedWrites() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        let events = NIOLoopBoundBox<[String]>([], eventLoop: channel.eventLoop)
+        let flushedWriteResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let writeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let firstClose = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let secondClose = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+
+        // A flushed write goes out before the close.
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(buffer))).whenComplete { result in
+            flushedWriteResult.value = result
+        }
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelData(harness.flushedMessages.last, data: buffer, recipientChannel: 1)
+
+        // Write without flushing, then close, flush and close again.
+        channel.write(SSHChannelData(type: .channel, data: .byteBuffer(buffer))).whenComplete { result in
+            events.value.append("write")
+            writeResult.value = result
+        }
+        channel.close().whenComplete { result in
+            events.value.append("first close")
+            firstClose.value = result
+        }
+
+        // The write fails as soon as the close is issued, and only CHANNEL_CLOSE goes out.
+        XCTAssertThrowsError(try writeResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .ioOnClosedChannel)
+        }
+        XCTAssertNil(firstClose.value)
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // Flushing now sends nothing.
+        channel.flush()
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+
+        channel.close().whenComplete { result in
+            events.value.append("second close")
+            secondClose.value = result
+        }
+        XCTAssertNil(firstClose.value)
+        XCTAssertNil(secondClose.value)
+
+        // The peer answers, and both closes succeed.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        harness.eventLoop.run()
+
+        guard case .success = firstClose.value else {
+            XCTFail("Unexpected first close result: \(String(describing: firstClose.value))")
+            return
+        }
+        guard case .success = secondClose.value else {
+            XCTFail("Unexpected second close result: \(String(describing: secondClose.value))")
+            return
+        }
+        XCTAssertEqual(events.value, ["write", "first close", "second close"])
+        XCTAssertNotNil(flushedWriteResult.value)
+        XCTAssertNoThrow(try flushedWriteResult.value?.get())
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+
+        XCTAssertThrowsError(try channel.close().wait()) { error in
+            XCTAssertEqual(error as? ChannelError, .alreadyClosed)
+        }
+    }
+
+    func testCloseFailsWritesWaitingForWindowSpace() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel with no window space.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1, initialWindowSize: 0)
+            )
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        // Flush a write and send EOF. Both wait for window space.
+        let writeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let eofResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(buffer))).whenComplete { result in
+            writeResult.value = result
+        }
+        channel.close(mode: .output).whenComplete { result in
+            eofResult.value = result
+        }
+        XCTAssertNil(writeResult.value)
+        XCTAssertNil(eofResult.value)
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        // Closing fails both.
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+        XCTAssertThrowsError(try writeResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .ioOnClosedChannel)
+        }
+        XCTAssertThrowsError(try eofResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .ioOnClosedChannel)
+        }
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // Window space arriving after the close sends nothing.
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(self.windowAdjust(peerChannelID: channelID!, increment: 100))
+        )
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+
+        // The peer answers, and the close succeeds.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+    }
+
+    func testCloseBeforeActivationFailsQueuedWrites() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        // Write, flush and close before the channel is open. All of it waits for the open confirmation.
+        let writeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(buffer))).whenComplete { result in
+            writeResult.value = result
+        }
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+        XCTAssertNil(writeResult.value)
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        // The channel opens and processes the close first, which fails the write.
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertThrowsError(try writeResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .ioOnClosedChannel)
+        }
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+
+        // The peer answers, and the close succeeds.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+    }
+
+    func testCloseFromWriteFailureCallbackSendsOneClose() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        let writeFailed = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+
+        // Close the channel when a write fails, then close it.
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+        channel.write(SSHChannelData(type: .channel, data: .byteBuffer(buffer))).whenFailure { _ in
+            writeFailed.value = true
+            channel.close(promise: nil)
+        }
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+
+        // One CHANNEL_CLOSE goes out and nothing fails.
+        XCTAssertTrue(writeFailed.value)
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // The peer answers, and the close succeeds.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+    }
+
+    func testWriteFromWriteFailureCallbackIsNotSent() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        let secondWriteResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let lateWriteResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+
+        // Write twice without flushing, writing and flushing again when the first write fails. Then close.
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+        let data = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
+        channel.write(data).whenFailure { _ in
+            channel.writeAndFlush(data).whenComplete { result in
+                lateWriteResult.value = result
+            }
+        }
+        channel.write(data).whenComplete { result in
+            secondWriteResult.value = result
+        }
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+
+        // The flush sends neither write. Both fail, and only CHANNEL_CLOSE goes out.
+        XCTAssertThrowsError(try lateWriteResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .outputClosed)
+        }
+        XCTAssertThrowsError(try secondWriteResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .ioOnClosedChannel)
+        }
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // The peer answers, and the close succeeds.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+    }
+
+    func testInboundEOFWithoutHalfClosureFailsUnflushedWrites() throws {
+        let errorLogger = ErrorLoggingHandler()
+        var childChannel: Channel?
+        let harness = self.harness { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+        defer {
+            harness.finish()
+        }
+
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.openRequest(channelID: 1)))
+        let channelID = self.assertChannelOpenConfirmation(harness.flushedMessages.first, recipientChannel: 1)
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        let writeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+
+        // Write without flushing.
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+        channel.write(SSHChannelData(type: .channel, data: .byteBuffer(buffer))).whenComplete { result in
+            writeResult.value = result
+        }
+
+        // Half-closure is not allowed, so the peer's EOF closes the channel. The write fails.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertThrowsError(try writeResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .ioOnClosedChannel)
+        }
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // Flushing and closing send nothing.
+        channel.flush()
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+
+        // The peer answers, and the close succeeds.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+    }
+
+    func testCloseAfterErrorFailsWithAlreadyClosed() throws {
+        var childChannel: Channel?
+        let harness = self.harness { channel, _ in
+            childChannel = channel
+            return channel.setOption(ChannelOptions.allowRemoteHalfClosure, value: true)
+        }
+        defer {
+            harness.finish()
+        }
+
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.openRequest(channelID: 1)))
+        let channelID = self.assertChannelOpenConfirmation(harness.flushedMessages.first, recipientChannel: 1)
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // A second EOF is a protocol violation. The channel errors and sends CHANNEL_CLOSE.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.eof(peerChannelID: channelID!)))
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // A close issued before the event loop runs again fails at once.
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let outputCloseResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let inputCloseResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+        channel.close(mode: .output).whenComplete { result in
+            outputCloseResult.value = result
+        }
+        channel.close(mode: .input).whenComplete { result in
+            inputCloseResult.value = result
+        }
+        XCTAssertThrowsError(try closeResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .alreadyClosed)
+        }
+        XCTAssertThrowsError(try outputCloseResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .alreadyClosed)
+        }
+        XCTAssertThrowsError(try inputCloseResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .alreadyClosed)
+        }
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+
+        harness.eventLoop.run()
+        XCTAssertThrowsError(try channel.closeFuture.wait()) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
+        }
+
+        // The peer's CHANNEL_CLOSE is still accepted.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+    }
+
+    func testOutputCloseFromWriteFailureCallbackFailsWithOutputClosed() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        let outputCloseResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+
+        // Close the output when a write fails, then close the channel.
+        var buffer = channel.allocator.buffer(capacity: 5)
+        buffer.writeString("hello")
+        channel.write(SSHChannelData(type: .channel, data: .byteBuffer(buffer))).whenFailure { _ in
+            channel.close(mode: .output).whenComplete { result in
+                outputCloseResult.value = result
+            }
+        }
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+
+        // CHANNEL_CLOSE has been sent, so closing the output fails. Only CHANNEL_CLOSE goes out.
+        XCTAssertThrowsError(try outputCloseResult.value?.get()) { error in
+            XCTAssertEqual(error as? ChannelError, .outputClosed)
+        }
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // The peer answers, and the close succeeds.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+    }
+
+    func testDuplicateOutputCloseFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        // The first close sends CHANNEL_EOF.
+        XCTAssertNoThrow(try channel.close(mode: .output).wait())
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessages.last, recipientChannel: 1)
+
+        // The second one fails and sends nothing.
+        XCTAssertThrowsError(try channel.close(mode: .output).wait()) { error in
+            XCTAssertEqual(error as? ChannelError, .outputClosed)
+        }
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertTrue(channel.isActive)
+
+        // The channel still closes normally.
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+        XCTAssertEqual(errorLogger.errors.count, 0)
+    }
+
+    func testOutputCloseAfterCloseFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(errorLogger)
+            }
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)
+            )
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        // Close the channel. CHANNEL_CLOSE goes out.
+        let closeResult = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
+        channel.close().whenComplete { result in
+            closeResult.value = result
+        }
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
+
+        // Closing the output now fails and sends nothing.
+        XCTAssertThrowsError(try channel.close(mode: .output).wait()) { error in
+            XCTAssertEqual(error as? ChannelError, .outputClosed)
+        }
+        XCTAssertNil(closeResult.value)
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+
+        // The peer answers, and the close succeeds.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.close(peerChannelID: channelID!)))
+        guard case .success = closeResult.value else {
+            XCTFail("Unexpected result: \(String(describing: closeResult.value))")
+            return
+        }
+        harness.eventLoop.run()
+        XCTAssertNoThrow(try channel.closeFuture.wait())
+        XCTAssertEqual(errorLogger.errors.count, 0)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+    }
+
     func testClosingInputRejected() throws {
         let harness = self.harnessForbiddingInboundChannels()
         defer {
