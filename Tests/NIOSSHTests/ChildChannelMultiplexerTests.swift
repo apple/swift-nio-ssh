@@ -1266,12 +1266,17 @@ final class ChildChannelMultiplexerTests: XCTestCase {
     /// Opens a child channel with the given peer window.
     private func openChannel(
         _ harness: TestHarness,
-        initialWindowSize: UInt32 = 1 << 24
+        initialWindowSize: UInt32 = 1 << 24,
+        allowRemoteHalfClosure: Bool = false,
+        errorRecorder: ErrorLoggingHandler = ErrorLoggingHandler()
     ) throws -> (channel: Channel, id: UInt32) {
         var childChannel: Channel?
         harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
             childChannel = channel
-            return channel.eventLoop.makeSucceededFuture(())
+            return channel.eventLoop.makeCompletedFuture {
+                try channel.syncOptions!.setOption(.allowRemoteHalfClosure, value: allowRemoteHalfClosure)
+                try channel.pipeline.syncOperations.addHandler(errorRecorder)
+            }
         }
 
         let channel = try XCTUnwrap(childChannel)
@@ -1287,8 +1292,17 @@ final class ChildChannelMultiplexerTests: XCTestCase {
     }
 
     private func assertOutputCloseFails(_ channel: Channel, file: StaticString = #filePath, line: UInt = #line) {
-        let result = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: channel.eventLoop)
-        channel.close(mode: .output).whenComplete { result.value = $0 }
+        self.assertFailsWithOutputClosed(channel.close(mode: .output), file: file, line: line)
+    }
+
+    /// Checks that the future has already failed, so a failure that only comes later does not count.
+    private func assertFailsWithOutputClosed(
+        _ future: EventLoopFuture<Void>,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let result = NIOLoopBoundBox<Result<Void, Error>?>(nil, eventLoop: future.eventLoop)
+        future.whenComplete { result.value = $0 }
 
         guard case .some(.failure(let error)) = result.value else {
             XCTFail("Expected an immediate failure", file: file, line: line)
@@ -1297,7 +1311,7 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         XCTAssertEqual(error as? ChannelError, .outputClosed, file: file, line: line)
     }
 
-    func testDuplicateOutputCloseFailsWhileEOFIsQueued() throws {
+    func testWriteAndDuplicateOutputCloseFailWhileEOFIsQueued() throws {
         let harness = self.harnessForbiddingInboundChannels()
         defer {
             harness.finish()
@@ -1313,6 +1327,9 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         XCTAssertFalse(firstClose.value)
 
         self.assertOutputCloseFails(channel)
+        self.assertFailsWithOutputClosed(
+            channel.write(SSHChannelData(type: .channel, data: .byteBuffer(buffer)))
+        )
         XCTAssertEqual(self.eofCount(harness), 0)
 
         try harness.multiplexer.receiveMessage(self.windowAdjust(peerChannelID: id, increment: 100))
@@ -1326,10 +1343,20 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         defer {
             harness.finish()
         }
-        let (channel, _) = try self.openChannel(harness)
+        let errorRecorder = ErrorLoggingHandler()
+        let (channel, id) = try self.openChannel(harness, errorRecorder: errorRecorder)
 
-        channel.close(promise: nil)
+        let closed = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        channel.close().whenSuccess { closed.value = true }
         self.assertOutputCloseFails(channel)
+        XCTAssertEqual(self.eofCount(harness), 0)
+        XCTAssertFalse(closed.value)
+
+        // The failed output close leaves the graceful close alone.
+        try harness.multiplexer.receiveMessage(self.close(peerChannelID: id))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertTrue(closed.value)
+        XCTAssertTrue(errorRecorder.errors.isEmpty)
     }
 
     func testOutputCloseFailsAfterBothSidesSentEOF() throws {
@@ -1337,13 +1364,20 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         defer {
             harness.finish()
         }
-        let (channel, id) = try self.openChannel(harness)
+        let (channel, id) = try self.openChannel(harness, allowRemoteHalfClosure: true)
 
         XCTAssertNoThrow(try channel.close(mode: .output).wait())
         try harness.multiplexer.receiveMessage(self.eof(peerChannelID: id))
+        harness.multiplexer.parentChannelReadComplete()
+
+        // Both sides sent EOF and neither sent CHANNEL_CLOSE, so only CHANNEL_OPEN and CHANNEL_EOF went out.
+        XCTAssertTrue(channel.isActive)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
 
         self.assertOutputCloseFails(channel)
+        XCTAssertTrue(channel.isActive)
         XCTAssertEqual(self.eofCount(harness), 1)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
     }
 
     func testDuplicateCloseFails() throws {

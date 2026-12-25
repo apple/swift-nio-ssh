@@ -290,7 +290,7 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
         }
 
-        guard !self.state.sentEOF else {
+        guard !self.outputCloseRequested && !self.state.sentEOF else {
             promise?.fail(ChannelError.outputClosed)
             return
         }
@@ -360,7 +360,7 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
 
         case .output:
-            guard !self.outputCloseRequested, !self.state.sentEOF else {
+            guard !self.outputCloseRequested && !self.state.sentEOF else {
                 promise?.fail(ChannelError.outputClosed)
                 return
             }
