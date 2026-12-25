@@ -384,26 +384,17 @@ struct SSHKeyExchangeStateMachine {
             peerKeyExchangeAlgorithms: message.keyExchangeAlgorithms,
             peerHostKeyAlgorithms: message.serverHostKeyAlgorithms
         )
-        let (clientEncryption, clientMAC) = try self.negotiatedTransportProtection(
+        let clientProtection = try self.negotiatedTransportProtection(
             peerEncryptionAlgorithms: message.encryptionAlgorithmsClientToServer,
             peerMacAlgorithms: message.macAlgorithmsClientToServer
         )
-        let (serverEncryption, serverMAC) = try self.negotiatedTransportProtection(
+        let serverProtection = try self.negotiatedTransportProtection(
             peerEncryptionAlgorithms: message.encryptionAlgorithmsServerToClient,
             peerMacAlgorithms: message.macAlgorithmsServerToClient
         )
 
         // We only support symmetrical negotiation results.
-        guard clientEncryption == serverEncryption, clientMAC == serverMAC else {
-            throw NIOSSHError.keyExchangeNegotiationFailure
-        }
-
-        // Ok, now we need to find the right transport protection scheme. This can technically fail.
-        guard
-            let scheme = self.protectionSchemes.first(where: {
-                $0.cipherName == clientEncryption && ($0.macName == nil || $0.macName! == clientMAC)
-            })
-        else {
+        guard clientProtection == serverProtection else {
             throw NIOSSHError.keyExchangeNegotiationFailure
         }
 
@@ -411,7 +402,7 @@ struct SSHKeyExchangeStateMachine {
         return NegotiationResult(
             negotiatedKeyExchangeAlgorithm: keyExchange,
             negotiatedHostKeyAlgorithm: hostKey,
-            negotiatedProtection: scheme
+            negotiatedProtection: clientProtection
         )
     }
 
@@ -484,42 +475,57 @@ struct SSHKeyExchangeStateMachine {
         throw NIOSSHError.keyExchangeNegotiationFailure
     }
 
+    private func firstMutualAlgorithm(local: [Substring], peer: [Substring]) -> Substring? {
+        switch self.role {
+        case .client:
+            return local.first(where: { peer.contains($0) })
+        case .server:
+            return peer.first(where: { local.contains($0) })
+        }
+    }
+
     private func negotiatedTransportProtection(
         peerEncryptionAlgorithms: [Substring],
         peerMacAlgorithms: [Substring]
-    ) throws -> (encryption: Substring, mac: Substring) {
-        // Ok, rephrase as client and server instead of us and them.
-        let clientEncryptionAlgorithms: [Substring]
-        let serverEncryptionAlgorithms: [Substring]
-        let clientMACAlgorithms: [Substring]
-        let serverMACAlgorithms: [Substring]
-
-        switch self.role {
-        case .client:
-            clientEncryptionAlgorithms = self.supportedEncryptionAlgorithms
-            clientMACAlgorithms = self.supportedMacAlgorithms
-            serverEncryptionAlgorithms = peerEncryptionAlgorithms
-            serverMACAlgorithms = peerMacAlgorithms
-        case .server:
-            clientEncryptionAlgorithms = peerEncryptionAlgorithms
-            clientMACAlgorithms = peerMacAlgorithms
-            serverEncryptionAlgorithms = self.supportedEncryptionAlgorithms
-            serverMACAlgorithms = self.supportedMacAlgorithms
-        }
-
-        // Ok, the algorithm is that we choose the first encryption and MAC algorithm in the client's list that
-        // is in the server's list as well.
-        guard let encryption = clientEncryptionAlgorithms.first(where: { serverEncryptionAlgorithms.contains($0) })
+    ) throws -> NIOSSHTransportProtection.Type {
+        guard
+            let encryption = self.firstMutualAlgorithm(
+                local: self.supportedEncryptionAlgorithms,
+                peer: peerEncryptionAlgorithms
+            ),
+            let firstCipherScheme = self.protectionSchemes.first(where: { $0.cipherName == encryption })
         else {
             throw NIOSSHError.keyExchangeNegotiationFailure
         }
 
-        // Ok great, now work out what we negotiated as a MAC.
-        guard let mac = clientMACAlgorithms.first(where: { serverMACAlgorithms.contains($0) }) else {
+        // OpenSSH-style AEAD schemes ignore MAC negotiation. Checking the first matching scheme
+        // preserves configured order if a custom cipher name is registered more than once.
+        if firstCipherScheme.macName == nil {
+            return firstCipherScheme
+        }
+
+        // Resolve MAC lists only after ruling out AEAD so default AEAD handshakes avoid allocating them.
+        guard
+            let mac = self.firstMutualAlgorithm(
+                local: self.supportedMacAlgorithms,
+                peer: peerMacAlgorithms
+            )
+        else {
             throw NIOSSHError.keyExchangeNegotiationFailure
         }
 
-        return (encryption, mac)
+        // MAC negotiation is independent in RFC 4253; fail if the first mutual MAC has no registered
+        // scheme for the selected cipher rather than skipping ahead.
+        guard
+            let scheme = self.protectionSchemes.first(where: { scheme in
+                guard let macName = scheme.macName else { return false }
+                return scheme.cipherName == encryption && macName == mac
+            })
+        else {
+            throw NIOSSHError.keyExchangeNegotiationFailure
+        }
+
+        return scheme
     }
 
     private mutating func addKeyExchangeInitMessagesToExchangeBytes(
@@ -576,9 +582,9 @@ struct SSHKeyExchangeStateMachine {
     private var supportedMacAlgorithms: [Substring] {
         let schemes = self.protectionSchemes.compactMap { $0.macName.map { Substring($0) } }
 
-        // We do a weird thing here: if there are no MAC schemes, we lie and put one in. This is
-        // because some schemes (such as AES-GCM in OpenSSH mode) ignore the MAC negotiation.
-        // Worse case, we fail out later in the handshake because the peer actually wanted it.
+        // Advertise a compatibility MAC when only OpenSSH-style AEAD schemes are configured for
+        // interoperability with peers that require a non-empty mac_algorithms list or negotiate
+        // MACs before checking whether the selected cipher has an implicit tag.
         if schemes.isEmpty {
             return ["hmac-sha2-256"]
         } else {

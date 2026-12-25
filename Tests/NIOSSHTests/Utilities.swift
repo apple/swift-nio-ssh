@@ -134,11 +134,11 @@ class TestTransportProtection: NIOSSHTransportProtection {
         true
     }
 
-    static var cipherName: String {
+    class var cipherName: String {
         "insecure-tiny-encription-cipher"
     }
 
-    static var macName: String? {
+    class var macName: String? {
         nil
     }
 
@@ -303,4 +303,22 @@ final class MACLengthChangesAfterNewKeysTestTransportProtection: MACLengthChangi
     override class var macBytesSequence: [Int] {
         [Self.tagLength, Self.tagLength, -1]
     }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+final class UnusedETMTestTransportProtection: TestTransportProtection {
+    override class var cipherName: String { "unused-etm-cipher" }
+    override class var macName: String? { "hmac-sha2-512-etm@openssh.com" }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+class SelectedCipherFirstMACTestTransportProtection: TestTransportProtection {
+    override class var cipherName: String { "selected-cipher" }
+    override class var macName: String? { "first-mac" }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+class SelectedCipherSupportedMACTestTransportProtection: TestTransportProtection {
+    override class var cipherName: String { "selected-cipher" }
+    override class var macName: String? { "supported-mac" }
 }

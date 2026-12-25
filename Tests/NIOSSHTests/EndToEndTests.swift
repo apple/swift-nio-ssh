@@ -461,27 +461,200 @@ class EndToEndTests: XCTestCase {
     // `macBytes` have no effect.
     @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
     func testTransportProtectionWhoseMACLengthChangesAfterNewKeysKeepsWorking() throws {
-        var harness = TestHarness()
-        harness.clientTransportProtectionSchemes = [TestTransportProtection.self]
-        harness.serverTransportProtectionSchemes = [MACLengthChangesAfterNewKeysTestTransportProtection.self]
-        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.activate())
-        XCTAssertNoThrow(try self.channel.interactInMemory())
+        try self.assertHandshakeAndDataTransfer(
+            clientSchemes: [TestTransportProtection.self],
+            serverSchemes: [MACLengthChangesAfterNewKeysTestTransportProtection.self]
+        )
+    }
 
-        let clientChannel = try self.channel.createNewChannel()
-        XCTAssertNoThrow(try self.channel.interactInMemory())
-        guard let serverChannel = self.channel.activeServerChannels.first else {
-            XCTFail("Server channel not created")
-            return
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private final class UnselectableSelectedCipherFirstMACTestTransportProtection:
+        SelectedCipherFirstMACTestTransportProtection
+    {
+        override var macBytes: Int {
+            XCTFail("Negotiated a MAC that the peer did not offer")
+            return super.macBytes
+        }
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private final class UnselectableSelectedCipherSupportedMACTestTransportProtection:
+        SelectedCipherSupportedMACTestTransportProtection
+    {
+        override var macBytes: Int {
+            XCTFail("Negotiated a lower-priority MAC instead of the client's first mutual preference")
+            return super.macBytes
+        }
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private final class ClientOnlyCipherFirstMACTestTransportProtection: TestTransportProtection {
+        override class var cipherName: String { "client-only-cipher" }
+        override class var macName: String? { "first-mac" }
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private final class ServerOnlyCipherFirstMACTestTransportProtection: TestTransportProtection {
+        override class var cipherName: String { "server-only-cipher" }
+        override class var macName: String? { "first-mac" }
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private func assertHandshakeAndDataTransfer(
+        clientSchemes: [NIOSSHTransportProtection.Type],
+        serverSchemes: [NIOSSHTransportProtection.Type],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let channel = BackToBackEmbeddedChannel()
+        defer {
+            XCTAssertNoThrow(try channel.finish(), file: file, line: line)
         }
 
-        let serverReads = ReadRecordingHandler()
-        XCTAssertNoThrow(try serverChannel.pipeline.syncOperations.addHandler(serverReads))
-        let payload = ByteBuffer(repeating: 0x2A, count: 1024)
-        clientChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(payload)), promise: nil)
-        XCTAssertNoThrow(try self.channel.interactInMemory())
+        var harness = TestHarness()
+        harness.clientTransportProtectionSchemes = clientSchemes
+        harness.serverTransportProtectionSchemes = serverSchemes
+        XCTAssertNoThrow(try channel.configureWithHarness(harness), file: file, line: line)
+        XCTAssertNoThrow(try channel.activate(), file: file, line: line)
+        XCTAssertNoThrow(try channel.interactInMemory(), file: file, line: line)
 
-        XCTAssertEqual(serverReads.reads, [SSHChannelData(type: .channel, data: .byteBuffer(payload))])
+        let clientChannel = try channel.createNewChannel()
+        XCTAssertNoThrow(try channel.interactInMemory(), file: file, line: line)
+        let serverChannel = try XCTUnwrap(channel.activeServerChannels.first, file: file, line: line)
+
+        let serverReads = ReadRecordingHandler()
+        XCTAssertNoThrow(try serverChannel.pipeline.syncOperations.addHandler(serverReads), file: file, line: line)
+        let payload = ByteBuffer(repeating: 0x42, count: 1024)
+        clientChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(payload)), promise: nil)
+        XCTAssertNoThrow(try channel.interactInMemory(), file: file, line: line)
+
+        XCTAssertEqual(
+            serverReads.reads,
+            [SSHChannelData(type: .channel, data: .byteBuffer(payload))],
+            file: file,
+            line: line
+        )
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private func assertNegotiationFails(
+        clientSchemes: [NIOSSHTransportProtection.Type],
+        serverSchemes: [NIOSSHTransportProtection.Type],
+        onServer failsOnServer: Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let channel = BackToBackEmbeddedChannel()
+        defer {
+            while (try? channel.client.readOutbound(as: IOData.self)) != nil {}
+            while (try? channel.server.readOutbound(as: IOData.self)) != nil {}
+            XCTAssertNoThrow(try channel.finish(), file: file, line: line)
+        }
+
+        var harness = TestHarness()
+        harness.clientTransportProtectionSchemes = clientSchemes
+        harness.serverTransportProtectionSchemes = serverSchemes
+        let clientErrors = ErrorLoggingHandler()
+        let serverErrors = ErrorLoggingHandler()
+        try channel.configureWithHarness(harness)
+        try channel.client.pipeline.syncOperations.addHandler(clientErrors)
+        try channel.server.pipeline.syncOperations.addHandler(serverErrors)
+        try channel.activate()
+
+        XCTAssertThrowsError(try channel.interactInMemory(), file: file, line: line) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure, file: file, line: line)
+        }
+
+        let (failingSide, otherSide) = failsOnServer ? (serverErrors, clientErrors) : (clientErrors, serverErrors)
+        XCTAssertEqual(otherSide.errors.count, 0, file: file, line: line)
+        XCTAssertEqual(failingSide.errors.count, 1, file: file, line: line)
+        XCTAssertEqual(
+            (failingSide.errors.first as? NIOSSHError)?.type,
+            .keyExchangeNegotiationFailure,
+            file: file,
+            line: line
+        )
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testAEADNegotiatesWhenPeerOffersOnlyUnusedMACs() throws {
+        let aeadOnly: [NIOSSHTransportProtection.Type] = [AES128GCMOpenSSHTransportProtection.self]
+        let aeadWithETM: [NIOSSHTransportProtection.Type] = [
+            AES128GCMOpenSSHTransportProtection.self,
+            UnusedETMTestTransportProtection.self,
+        ]
+
+        try self.assertHandshakeAndDataTransfer(clientSchemes: aeadOnly, serverSchemes: aeadWithETM)
+        try self.assertHandshakeAndDataTransfer(clientSchemes: aeadWithETM, serverSchemes: aeadOnly)
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testNonAEADNegotiationFallsBackPastUnsupportedFirstClientMAC() throws {
+        try self.assertHandshakeAndDataTransfer(
+            clientSchemes: [
+                UnselectableSelectedCipherFirstMACTestTransportProtection.self,
+                SelectedCipherSupportedMACTestTransportProtection.self,
+            ],
+            serverSchemes: [SelectedCipherSupportedMACTestTransportProtection.self]
+        )
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testNonAEADNegotiationPrefersClientFirstMutualMAC() throws {
+        try self.assertHandshakeAndDataTransfer(
+            clientSchemes: [
+                SelectedCipherFirstMACTestTransportProtection.self,
+                UnselectableSelectedCipherSupportedMACTestTransportProtection.self,
+            ],
+            serverSchemes: [
+                UnselectableSelectedCipherSupportedMACTestTransportProtection.self,
+                SelectedCipherFirstMACTestTransportProtection.self,
+            ]
+        )
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testNonAEADDisjointMACsFailWithoutSkippingToAEAD() throws {
+        try self.assertNegotiationFails(
+            clientSchemes: [
+                SelectedCipherFirstMACTestTransportProtection.self,
+                AES128GCMOpenSSHTransportProtection.self,
+            ],
+            serverSchemes: [
+                SelectedCipherSupportedMACTestTransportProtection.self,
+                AES128GCMOpenSSHTransportProtection.self,
+            ],
+            onServer: true
+        )
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testMACNegotiationFailsWhenFirstMutualMACHasNoSchemeForSelectedCipher() throws {
+        // Client lacks (selected-cipher, first-mac) while server has it; client must reject.
+        try self.assertNegotiationFails(
+            clientSchemes: [
+                ClientOnlyCipherFirstMACTestTransportProtection.self,
+                SelectedCipherSupportedMACTestTransportProtection.self,
+            ],
+            serverSchemes: [
+                SelectedCipherSupportedMACTestTransportProtection.self,
+                SelectedCipherFirstMACTestTransportProtection.self,
+            ],
+            onServer: false
+        )
+
+        // Server lacks (selected-cipher, first-mac) while client has it; server must reject.
+        try self.assertNegotiationFails(
+            clientSchemes: [
+                SelectedCipherFirstMACTestTransportProtection.self,
+                SelectedCipherSupportedMACTestTransportProtection.self,
+            ],
+            serverSchemes: [
+                SelectedCipherSupportedMACTestTransportProtection.self,
+                ServerOnlyCipherFirstMACTestTransportProtection.self,
+            ],
+            onServer: true
+        )
     }
 
     func testGlobalRequestWithDefaultDelegate() throws {
