@@ -666,6 +666,35 @@ class EndToEndTests: XCTestCase {
         XCTAssertEqual(err.value as? ChannelError, .ioOnClosedChannel)
     }
 
+    func testChildChannelsAreClosedBeforeChannelInactiveIsForwarded() throws {
+        let log = LifecycleEventRecorder.Log()
+        let parentRecorder = LifecycleEventRecorder(name: "parent", log: log)
+        XCTAssertNoThrow(try self.channel.configureWithHarness(TestHarness()))
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(parentRecorder))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let childChannel = try self.channel.createNewChannel()
+        let childRecorder = LifecycleEventRecorder(name: "child", log: log)
+        XCTAssertNoThrow(try childChannel.pipeline.syncOperations.addHandler(childRecorder))
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        XCTAssertTrue(childChannel.isActive)
+        XCTAssertEqual(log.events, ["parent active", "child active"])
+
+        self.channel.client.close(promise: nil)
+        self.channel.run()
+
+        XCTAssertFalse(childChannel.isActive)
+        XCTAssertEqual(childRecorder.errors.map { ($0 as? NIOSSHError)?.type }, [.tcpShutdown])
+        XCTAssertEqual(
+            log.events,
+            [
+                "parent active", "child active",
+                "child errorCaught", "child inactive", "parent inactive", "parent unregistered",
+            ]
+        )
+    }
+
     func testSecureEnclaveKeys() throws {
         // This is a quick end-to-end test that validates that we support secure enclave private keys
         // on appropriate platforms.
