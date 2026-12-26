@@ -1561,6 +1561,98 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         )
     }
 
+    func testParentWritabilityChangesDoNotAffectChannelWithExhaustedWindow() throws {
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.eventLoop.makeSucceededFuture(())
+        }
+
+        guard let channel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        let recorder = WritabilityRecorder()
+        XCTAssertNoThrow(try channel.pipeline.syncOperations.addHandler(recorder))
+
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(
+                self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1, initialWindowSize: 5)
+            )
+        )
+
+        channel.pipeline.syncOperations.writeAndFlush(
+            NIOAny(SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(repeating: 0, count: 5)))),
+            promise: nil
+        )
+        XCTAssertFalse(channel.isWritable)
+        XCTAssertEqual(recorder.changes, [false])
+
+        harness.delegate._channel.isWritable = false
+        harness.multiplexer.parentChannelWritabilityChanged()
+        XCTAssertFalse(channel.isWritable)
+        XCTAssertEqual(recorder.changes, [false])
+
+        harness.delegate._channel.isWritable = true
+        harness.multiplexer.parentChannelWritabilityChanged()
+        XCTAssertFalse(channel.isWritable)
+        XCTAssertEqual(recorder.changes, [false])
+
+        // The parent is writable again, so more window space is all the child needs.
+        XCTAssertNoThrow(
+            try harness.multiplexer.receiveMessage(self.windowAdjust(peerChannelID: channelID!, increment: 5))
+        )
+        XCTAssertTrue(channel.isWritable)
+        XCTAssertEqual(recorder.changes, [false, true])
+    }
+
+    func testParentWritabilityChangeWhileInboundChannelAwaitsInitializer() throws {
+        var childChannel: Channel?
+        var initializerPromise: EventLoopPromise<Void>?
+        let harness = self.harness { channel, _ in
+            let promise = channel.eventLoop.makePromise(of: Void.self)
+            childChannel = channel
+            initializerPromise = promise
+            return promise.futureResult
+        }
+        defer {
+            harness.finish()
+        }
+
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.openRequest(channelID: 1)))
+        guard let channel = childChannel, let promise = initializerPromise else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        let recorder = WritabilityRecorder()
+        XCTAssertNoThrow(try channel.pipeline.syncOperations.addHandler(recorder))
+
+        // The channel isn't active yet, so it must not hear about the change.
+        harness.delegate._channel.isWritable = false
+        harness.multiplexer.parentChannelWritabilityChanged()
+        XCTAssertFalse(channel.isActive)
+        XCTAssertTrue(channel.isWritable)
+        XCTAssertEqual(recorder.changes, [])
+
+        promise.succeed(())
+        XCTAssertTrue(channel.isActive)
+        XCTAssertFalse(channel.isWritable)
+        XCTAssertEqual(recorder.changes, [false])
+
+        harness.delegate._channel.isWritable = true
+        harness.multiplexer.parentChannelWritabilityChanged()
+        XCTAssertTrue(channel.isWritable)
+        XCTAssertEqual(recorder.changes, [false, true])
+    }
+
     func testWeCorrectlySpotWindowSizesOfInboundChannels() throws {
         var childChannel: Channel?
 

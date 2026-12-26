@@ -177,6 +177,21 @@ extension SSHChannelMultiplexer {
         }
     }
 
+    func parentChannelWritabilityChanged() {
+        guard let initialWritability = self.delegate?.channel?.isWritable else {
+            return
+        }
+
+        for channel in self.channels.values {
+            // A child channel may write in response to this, changing the parent's writability again. That
+            // re-entrant call has already told every child channel the newer value, so we must not overwrite it.
+            guard self.delegate?.channel?.isWritable == initialWritability else {
+                return
+            }
+            channel.parentChannelWritabilityChanged(newValue: initialWritability)
+        }
+    }
+
     func parentChannelInactive() {
         self.canCreateNewChannels = false
         for channel in self.channels.values {

@@ -172,6 +172,13 @@ extension NIOSSHHandler: ChannelDuplexHandler {
         self.multiplexer?.parentChannelInactive()
     }
 
+    public func channelWritabilityChanged(context: ChannelHandlerContext) {
+        // Pass the event on first: a child channel may write in response to the change and flip our writability
+        // again, and handlers after us need to see the two changes in order.
+        context.fireChannelWritabilityChanged()
+        self.multiplexer?.parentChannelWritabilityChanged()
+    }
+
     public func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         // Once inbound processing has failed the connection is unusable, so don't accumulate any more data.
         guard !self.inboundProcessingFailed else {

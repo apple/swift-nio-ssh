@@ -184,6 +184,18 @@ final class UserEventExpecter: ChannelInboundHandler {
     }
 }
 
+/// Records the channel's writability each time `channelWritabilityChanged` fires.
+final class WritabilityRecorder: ChannelInboundHandler {
+    typealias InboundIn = Any
+
+    var changes: [Bool] = []
+
+    func channelWritabilityChanged(context: ChannelHandlerContext) {
+        self.changes.append(context.channel.isWritable)
+        context.fireChannelWritabilityChanged()
+    }
+}
+
 final class PrivateKeyClientAuth: NIOSSHClientUserAuthenticationDelegate {
     private var key: NIOSSHPrivateKey?
 
@@ -828,6 +840,130 @@ class EndToEndTests: XCTestCase {
         }
         self.channel.run()
         XCTAssertEqual(err.value as? ChannelError?, .eof)
+    }
+
+    func testChildChannelCreatedWhileParentUnwritableBecomesWritable() throws {
+        XCTAssertNoThrow(try self.channel.configureWithHarness(TestHarness()))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        self.channel.client.isWritable = false
+        self.channel.client.pipeline.fireChannelWritabilityChanged()
+        let childChannel = try self.channel.createNewChannel()
+        let recorder = WritabilityRecorder()
+        XCTAssertNoThrow(try childChannel.pipeline.syncOperations.addHandler(recorder))
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        XCTAssertFalse(childChannel.isWritable)
+        XCTAssertEqual(recorder.changes, [false])
+
+        self.channel.client.isWritable = true
+        self.channel.client.pipeline.fireChannelWritabilityChanged()
+        XCTAssertTrue(childChannel.isWritable)
+        XCTAssertEqual(recorder.changes, [false, true])
+    }
+
+    func testChildChannelsFollowParentWritability() throws {
+        XCTAssertNoThrow(try self.channel.configureWithHarness(TestHarness()))
+        let parentRecorder = WritabilityRecorder()
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(parentRecorder))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let childChannels = [try self.channel.createNewChannel(), try self.channel.createNewChannel()]
+        let childRecorders = [WritabilityRecorder(), WritabilityRecorder()]
+        for (childChannel, recorder) in zip(childChannels, childRecorders) {
+            XCTAssertNoThrow(try childChannel.pipeline.syncOperations.addHandler(recorder))
+        }
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        XCTAssertEqual(childChannels.map { $0.isWritable }, [true, true])
+        XCTAssertEqual(childRecorders.map { $0.changes }, [[], []])
+
+        self.channel.client.isWritable = false
+        self.channel.client.pipeline.fireChannelWritabilityChanged()
+        XCTAssertEqual(childChannels.map { $0.isWritable }, [false, false])
+        XCTAssertEqual(childRecorders.map { $0.changes }, [[false], [false]])
+        XCTAssertEqual(parentRecorder.changes, [false])
+
+        self.channel.client.isWritable = true
+        self.channel.client.pipeline.fireChannelWritabilityChanged()
+        XCTAssertEqual(childChannels.map { $0.isWritable }, [true, true])
+        XCTAssertEqual(childRecorders.map { $0.changes }, [[false, true], [false, true]])
+        XCTAssertEqual(parentRecorder.changes, [false, true])
+    }
+
+    func testChildChannelMakingParentUnwritableWhileBecomingWritable() throws {
+        /// Makes the channel unwritable on the first write after it's armed, as a socket channel does
+        /// when a write takes it over its high watermark.
+        final class UnwritableOnWriteHandler: ChannelOutboundHandler {
+            typealias OutboundIn = Any
+            typealias OutboundOut = Any
+
+            var armed = false
+
+            func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+                context.write(data, promise: promise)
+                if self.armed {
+                    self.armed = false
+                    (context.channel as! EmbeddedChannel).isWritable = false
+                    context.pipeline.fireChannelWritabilityChanged()
+                }
+            }
+        }
+
+        final class WriteWhenWritableHandler: ChannelInboundHandler {
+            typealias InboundIn = Any
+            typealias OutboundOut = SSHChannelData
+
+            func channelWritabilityChanged(context: ChannelHandlerContext) {
+                if context.channel.isWritable {
+                    let data = SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(string: "hello")))
+                    context.writeAndFlush(self.wrapOutboundOut(data), promise: nil)
+                }
+                context.fireChannelWritabilityChanged()
+            }
+        }
+
+        XCTAssertNoThrow(try self.channel.configureWithHarness(TestHarness()))
+        let unwritableOnWrite = UnwritableOnWriteHandler()
+        let parentRecorder = WritabilityRecorder()
+        XCTAssertNoThrow(
+            try self.channel.client.pipeline.syncOperations.addHandler(unwritableOnWrite, position: .first)
+        )
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(parentRecorder))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        // Either child may be notified first, so both of them write when they become writable.
+        let childChannels = [try self.channel.createNewChannel(), try self.channel.createNewChannel()]
+        let childRecorders = [WritabilityRecorder(), WritabilityRecorder()]
+        for (childChannel, recorder) in zip(childChannels, childRecorders) {
+            XCTAssertNoThrow(
+                try childChannel.pipeline.syncOperations.addHandlers([recorder, WriteWhenWritableHandler()])
+            )
+        }
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        self.channel.client.isWritable = false
+        self.channel.client.pipeline.fireChannelWritabilityChanged()
+        XCTAssertEqual(childChannels.map { $0.isWritable }, [false, false])
+        parentRecorder.changes.removeAll()
+        for recorder in childRecorders {
+            recorder.changes.removeAll()
+        }
+
+        unwritableOnWrite.armed = true
+        self.channel.client.isWritable = true
+        self.channel.client.pipeline.fireChannelWritabilityChanged()
+
+        XCTAssertFalse(unwritableOnWrite.armed)
+        XCTAssertFalse(self.channel.client.isWritable)
+        XCTAssertEqual(childChannels.map { $0.isWritable }, [false, false])
+        XCTAssertEqual(parentRecorder.changes, [true, false])
+
+        // The second child never hears about the parent's brief spell of being writable.
+        XCTAssertEqual(childRecorders.map { $0.changes }.sorted { $0.count < $1.count }, [[], [true, false]])
+
+        XCTAssertNoThrow(try self.channel.interactInMemory())
     }
 
     func testCreateChannelAfterDisconnectFailsWithEventLoopTick() throws {
