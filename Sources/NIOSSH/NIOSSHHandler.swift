@@ -68,6 +68,13 @@ public final class NIOSSHHandler {
 
     private var pendingGlobalRequestResponses: CircularBuffer<PendingGlobalRequestResponse?>
 
+    // Messages from child channels written during a rekey. Until our new keys are in use only key
+    // exchange messages may be sent (RFC 4253 §7.1), so these wait, in order, and are sent once they are.
+    private var messagesHeldForKeyExchange: CircularBuffer<(message: SSHMessage, promise: EventLoopPromise<Void>?)>
+
+    // Whether held messages are being sent, so that sending them doesn't start sending them again.
+    private var releasingHeldMessages: Bool = false
+
     /// Construct a new ``NIOSSHHandler``.
     ///
     /// - parameters:
@@ -85,6 +92,7 @@ public final class NIOSSHHandler {
         self.pendingChannelInitializations = CircularBuffer(initialCapacity: 4)
         self.pendingGlobalRequests = CircularBuffer(initialCapacity: 4)
         self.pendingGlobalRequestResponses = CircularBuffer(initialCapacity: 4)
+        self.messagesHeldForKeyExchange = CircularBuffer(initialCapacity: 4)
         self.multiplexer = SSHChannelMultiplexer(
             delegate: self,
             allocator: allocator,
@@ -148,6 +156,7 @@ extension NIOSSHHandler: ChannelDuplexHandler {
         while let next = self.pendingChannelInitializations.popFirst() {
             next.promise?.fail(ChannelError.eof)
         }
+        self.dropMessagesHeldForKeyExchange(ChannelError.eof)
     }
 
     public func channelActive(context: ChannelHandlerContext) {
@@ -169,6 +178,7 @@ extension NIOSSHHandler: ChannelDuplexHandler {
     }
 
     public func channelInactive(context: ChannelHandlerContext) {
+        self.dropMessagesHeldForKeyExchange(ChannelError.ioOnClosedChannel)
         self.multiplexer?.parentChannelInactive()
     }
 
@@ -230,6 +240,39 @@ extension NIOSSHHandler: ChannelDuplexHandler {
         }
 
         context.write(self.wrapOutboundOut(self.outboundFrameBuffer), promise: promise)
+
+        // This may have been our last key exchange message, putting the new keys in use.
+        self.releaseMessagesHeldForKeyExchange(context: context)
+    }
+
+    private func releaseMessagesHeldForKeyExchange(context: ChannelHandlerContext) {
+        guard !self.releasingHeldMessages, !self.messagesHeldForKeyExchange.isEmpty else {
+            return
+        }
+        self.releasingHeldMessages = true
+        defer { self.releasingHeldMessages = false }
+
+        var released = false
+        while !self.stateMachine.isExchangingKeys, let held = self.messagesHeldForKeyExchange.popFirst() {
+            do {
+                try self.writeMessage(SSHMultiMessage(held.message), context: context, promise: held.promise)
+                released = true
+            } catch {
+                held.promise?.fail(error)
+            }
+        }
+
+        // Within a read the flush comes at channelReadComplete, as for any other write.
+        if released && !self.expectingChannelReadComplete {
+            self.pendingWrite = false
+            context.flush()
+        }
+    }
+
+    private func dropMessagesHeldForKeyExchange(_ error: Error) {
+        while let held = self.messagesHeldForKeyExchange.popFirst() {
+            held.promise?.fail(error)
+        }
     }
 
     private func processInboundMessageResult(
@@ -561,6 +604,12 @@ extension NIOSSHHandler: SSHMultiplexerDelegate {
     func writeFromChildChannel(_ message: SSHMessage, _ promise: EventLoopPromise<Void>?) {
         guard let context = self.context else {
             promise?.fail(ChannelError.ioOnClosedChannel)
+            return
+        }
+
+        // During a rekey, wait for the new keys; and behind anything already waiting, to keep the order.
+        if self.stateMachine.isExchangingKeys || !self.messagesHeldForKeyExchange.isEmpty {
+            self.messagesHeldForKeyExchange.append((message, promise))
             return
         }
 
