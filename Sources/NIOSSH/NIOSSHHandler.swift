@@ -168,8 +168,10 @@ extension NIOSSHHandler: ChannelDuplexHandler {
     }
 
     public func channelWritabilityChanged(context: ChannelHandlerContext) {
-        self.multiplexer?.parentChannelWritabilityChanged(newValue: context.channel.isWritable)
+        // Pass the event on first: a child channel may write in response to the change and flip our writability
+        // again, and handlers after us need to see the two changes in order.
         context.fireChannelWritabilityChanged()
+        self.multiplexer?.parentChannelWritabilityChanged()
     }
 
     public func channelRead(context: ChannelHandlerContext, data: NIOAny) {
