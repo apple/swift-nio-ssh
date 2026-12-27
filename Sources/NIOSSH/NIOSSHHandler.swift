@@ -68,6 +68,10 @@ public final class NIOSSHHandler {
 
     private var pendingGlobalRequestResponses: CircularBuffer<PendingGlobalRequestResponse?>
 
+    // A buffer of replies to the global requests we have received, in the order the requests arrived. RFC 4254 § 4 requires
+    // us to send the replies in that order, so a reply that is ready waits here for the ones before it.
+    private var pendingGlobalRequestReplies: CircularBuffer<PendingGlobalRequestReply>
+
     /// Construct a new ``NIOSSHHandler``.
     ///
     /// - parameters:
@@ -85,6 +89,7 @@ public final class NIOSSHHandler {
         self.pendingChannelInitializations = CircularBuffer(initialCapacity: 4)
         self.pendingGlobalRequests = CircularBuffer(initialCapacity: 4)
         self.pendingGlobalRequestResponses = CircularBuffer(initialCapacity: 4)
+        self.pendingGlobalRequestReplies = CircularBuffer(initialCapacity: 4)
         self.multiplexer = SSHChannelMultiplexer(
             delegate: self,
             allocator: allocator,
@@ -119,6 +124,13 @@ extension NIOSSHHandler {
                 promise.fail(error)
             }
         }
+    }
+}
+
+extension NIOSSHHandler {
+    /// The place of a reply in the queue of global request replies. The message is `nil` until the reply is ready.
+    private final class PendingGlobalRequestReply {
+        var message: SSHMessage?
     }
 }
 
@@ -379,6 +391,12 @@ extension NIOSSHHandler {
             return
         }
 
+        // Take our place in the queue of replies now, as the reply may only be ready after later requests have arrived.
+        let reply = PendingGlobalRequestReply()
+        if message.wantReply {
+            self.pendingGlobalRequestReplies.append(reply)
+        }
+
         // It is defined but not initialized here so that code related to this promise isn't written twice
         // The `unknown` statement needs to return so that this promise isn't used before initialization
         // It cannot be initialized here, because that would lead to a leaked promise
@@ -389,7 +407,8 @@ extension NIOSSHHandler {
             if message.wantReply {
                 // There's no way to tell what message this is and how to respond from here.
                 // The only reasonable solution is to reply `SSH_MSG_REQUEST_FAILURE`
-                try self.writeMessage(.init(.requestFailure), context: context)
+                reply.message = .requestFailure
+                try self.writeReadyGlobalRequestReplies(context: context)
             }
             return
         case .tcpipForward(let host, let port):
@@ -435,26 +454,30 @@ extension NIOSSHHandler {
                 return
             }
 
+            switch result {
+            case .success(let tcpForwardingResponse):
+                reply.message = .requestSuccess(
+                    .init(.tcpForwarding(tcpForwardingResponse), allocator: context.channel.allocator)
+                )
+            case .failure:
+                // We don't care why, we just say no.
+                reply.message = .requestFailure
+            }
+
             do {
-                switch result {
-                case .success(let tcpForwardingResponse):
-                    try self.writeMessage(
-                        .init(
-                            .requestSuccess(
-                                .init(.tcpForwarding(tcpForwardingResponse), allocator: context.channel.allocator)
-                            )
-                        ),
-                        context: context
-                    )
-                    context.flush()
-                case .failure:
-                    // We don't care why, we just say no.
-                    try self.writeMessage(.init(.requestFailure), context: context)
-                    context.flush()
-                }
+                try self.writeReadyGlobalRequestReplies(context: context)
+                context.flush()
             } catch {
                 context.fireErrorCaught(error)
             }
+        }
+    }
+
+    /// Writes the replies at the front of the queue that are ready, and stops at the first one that isn't.
+    private func writeReadyGlobalRequestReplies(context: ChannelHandlerContext) throws {
+        while let message = self.pendingGlobalRequestReplies.first?.message {
+            self.pendingGlobalRequestReplies.removeFirst()
+            try self.writeMessage(.init(message), context: context)
         }
     }
 
