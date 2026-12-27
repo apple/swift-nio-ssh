@@ -560,8 +560,8 @@ struct SSHKeyExchangeStateMachine {
     // The host key algorithms supported by this peer, in order of preference.
     private var supportedHostKeyAlgorithms: [Substring] {
         switch self.role {
-        case .client:
-            return Self.supportedServerHostKeyAlgorithms
+        case .client(let configuration):
+            return configuration.hostKeyAlgorithmNames
         case .server(let configuration):
             return configuration.hostKeys.flatMap { $0.hostKeyAlgorithms }
         }
@@ -599,11 +599,6 @@ extension SSHKeyExchangeStateMachine {
     static let supportedKeyExchangeAlgorithms: [Substring] = supportedKeyExchangeImplementations.flatMap {
         $0.keyExchangeAlgorithmNames
     }
-
-    /// All known host key algorithms.
-    static let supportedServerHostKeyAlgorithms: [Substring] = [
-        "ssh-ed25519", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp521",
-    ]
 }
 
 extension SSHKeyExchangeStateMachine {

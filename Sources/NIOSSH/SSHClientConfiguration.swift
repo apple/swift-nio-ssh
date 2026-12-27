@@ -51,6 +51,34 @@ public struct SSHClientConfiguration {
         }
     }
 
+    /// The host key algorithms this client offers to servers, most preferred first. Defaults to
+    /// ``Constants/defaultHostKeyAlgorithms``.
+    ///
+    /// The server identifies itself using the first of these that it also supports. The default only contains plain host
+    /// keys. To verify servers by OpenSSH host certificate, put certified algorithms first to prefer certificates, or
+    /// leave the plain ones out to require them.
+    ///
+    /// Preferring certificates does not enforce them. An attacker in the path of the connection can advertise only
+    /// plain host key algorithms, and the delegate is then asked about a plain host key. A client that offers both is
+    /// only as secure as its delegate's handling of plain host keys.
+    ///
+    /// Only offer certified algorithms if your server authentication delegate checks certificates. SwiftNIO SSH does not
+    /// decide whether a host certificate is trusted: see
+    /// ``NIOSSHClientServerAuthenticationDelegate/validateHostKey(hostKey:validationCompletePromise:)``.
+    public var hostKeyAlgorithms: [NIOSSHHostKeyAlgorithm] {
+        get {
+            self.hostKeyAlgorithmNames.map { NIOSSHHostKeyAlgorithm(name: $0) }
+        }
+        set {
+            self.hostKeyAlgorithmNames = newValue.map { $0.name }
+        }
+    }
+
+    /// The names of ``hostKeyAlgorithms``. We store these so that connections don't have to allocate a new array.
+    internal private(set) var hostKeyAlgorithmNames = Self.defaultHostKeyAlgorithmNames
+
+    private static let defaultHostKeyAlgorithmNames = Constants.defaultHostKeyAlgorithms.map { $0.name }
+
     public init(
         userAuthDelegate: NIOSSHClientUserAuthenticationDelegate,
         serverAuthDelegate: NIOSSHClientServerAuthenticationDelegate,
