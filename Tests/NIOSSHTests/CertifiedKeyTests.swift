@@ -352,6 +352,45 @@ final class CertifiedKeyTests: XCTestCase {
         }
     }
 
+    private func validateHostCertificate(validAfter: UInt64, validBefore: UInt64) throws {
+        let authority = Curve25519.Signing.PrivateKey()
+        let authorityPublicKey = NIOSSHPrivateKey(ed25519Key: authority).publicKey
+        var certificate = try NIOSSHCertifiedPublicKey(
+            nonce: ByteBuffer(repeating: 0x2a, count: 32),
+            serial: 0,
+            type: .host,
+            key: NIOSSHPrivateKey(ed25519Key: .init()).publicKey,
+            keyID: "test host",
+            validPrincipals: ["localhost"],
+            validAfter: validAfter,
+            validBefore: validBefore,
+            criticalOptions: [:],
+            extensions: [:],
+            signatureKey: authorityPublicKey,
+            signature: .init(backingSignature: .ed25519(.data(Data())))
+        )
+        certificate.signature = .init(
+            backingSignature: .ed25519(.data(try authority.signature(for: certificate.signableBytes.readableBytesView)))
+        )
+        _ = try certificate.validate(
+            principal: "localhost",
+            type: .host,
+            allowedAuthoritySigningKeys: [authorityPublicKey]
+        )
+    }
+
+    func testKeysThatNeverExpirePassValidation() throws {
+        // This is what ssh-keygen writes when it isn't given a validity interval.
+        XCTAssertNoThrow(try self.validateHostCertificate(validAfter: 0, validBefore: .max))
+    }
+
+    func testKeysWithUnrepresentableDatesAreHandled() throws {
+        XCTAssertNoThrow(try self.validateHostCertificate(validAfter: 0, validBefore: UInt64(Int64.max)))
+        XCTAssertThrowsError(try self.validateHostCertificate(validAfter: .max, validBefore: .max)) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .invalidCertificate)
+        }
+    }
+
     func testExpectedFieldContentUserP256() throws {
         let caKey = try NIOSSHPublicKey(openSSHPublicKey: Fixtures.caPublicKey)
         let userKey = try NIOSSHCertifiedPublicKey(NIOSSHPublicKey(openSSHPublicKey: Fixtures.p256User))!

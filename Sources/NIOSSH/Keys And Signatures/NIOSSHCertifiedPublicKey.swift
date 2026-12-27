@@ -13,27 +13,12 @@
 //===----------------------------------------------------------------------===//
 
 import Crypto
-import Dispatch
 import NIOCore
-
-#if canImport(CDispatch)
-import CDispatch
-#endif
 
 #if canImport(FoundationEssentials)
 import FoundationEssentials
 #else
 import Foundation
-#endif
-
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#elseif canImport(Bionic)
-import Bionic
-#elseif canImport(Musl)
-import Musl
 #endif
 
 /// A ``NIOSSHCertifiedPublicKey`` is an SSH public key combined with an SSH certificate.
@@ -146,7 +131,7 @@ public struct NIOSSHCertifiedPublicKey {
     }
 
     /// The second after the latest instant for which this certificate is valid. The resolution of this field is in
-    /// seconds since 1970-01-01 00:00:00.
+    /// seconds since 1970-01-01 00:00:00. Certificates that never expire set this to `UInt64.max`.
     public var validBefore: UInt64 {
         get {
             self.backing.validBefore
@@ -319,12 +304,11 @@ extension NIOSSHCertifiedPublicKey {
             throw NIOSSHError.invalidCertificate(diagnostics: "Certificate is not valid for this principal")
         }
 
-        // This can only be negative if we're in a terribly misconfigured system, so we can safely just turn this directly
-        // into a UInt64.
-        let now = DispatchWallTime.now()
-        let validAfter = DispatchWallTime(secondsSinceEpoch: self.validAfter)
-        let validBefore = DispatchWallTime(secondsSinceEpoch: self.validBefore)
-        guard validAfter <= now, validBefore > now else {
+        // Compare as UInt64 seconds: a certificate that never expires has a validBefore of UInt64.max, which signed or
+        // sub-second time types cannot represent. The current time can only be negative if we're in a terribly
+        // misconfigured system.
+        let now = UInt64(max(0, Date().timeIntervalSince1970))
+        guard self.validAfter <= now, self.validBefore > now else {
             throw NIOSSHError.invalidCertificate(diagnostics: "Certificate is no longer valid")
         }
 
@@ -744,12 +728,5 @@ extension ByteBuffer {
         }
 
         return map
-    }
-}
-
-extension DispatchWallTime {
-    init(secondsSinceEpoch: UInt64) {
-        let t = timespec(tv_sec: time_t(secondsSinceEpoch), tv_nsec: 0)
-        self = DispatchWallTime(timespec: t)
     }
 }
