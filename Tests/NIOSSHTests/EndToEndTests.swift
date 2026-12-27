@@ -233,6 +233,19 @@ final class ExpectPublicKeyAuth: NIOSSHServerUserAuthenticationDelegate {
     }
 }
 
+/// Holds on to the promises of the forwarding requests, so that a test can complete them in any order.
+final class DelayedGlobalRequestDelegate: GlobalRequestDelegate {
+    var promises: [EventLoopPromise<GlobalRequest.TCPForwardingResponse>] = []
+
+    func tcpForwardingRequest(
+        _: GlobalRequest.TCPForwardingRequest,
+        handler: NIOSSHHandler,
+        promise: EventLoopPromise<GlobalRequest.TCPForwardingResponse>
+    ) {
+        self.promises.append(promise)
+    }
+}
+
 class EndToEndTests: XCTestCase {
     var channel: BackToBackEmbeddedChannel!
 
@@ -583,6 +596,62 @@ class EndToEndTests: XCTestCase {
 
         XCTAssertNoThrow(try self.channel.interactInMemory())
         XCTAssertNil(try secondReply.futureResult.wait())
+    }
+
+    func testGlobalRequestRepliesAreSentInRequestOrder() throws {
+        let customDelegate = DelayedGlobalRequestDelegate()
+        var harness = TestHarness()
+        harness.serverGlobalRequestDelegate = customDelegate
+
+        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let firstReply = self.channel.client.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
+        let secondReply = self.channel.client.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
+        let clientSSHHandler = self.channel.clientSSHHandler
+        clientSSHHandler?.sendTCPForwardingRequest(.listen(host: "first", port: 0), promise: firstReply)
+        clientSSHHandler?.sendTCPForwardingRequest(.listen(host: "second", port: 0), promise: secondReply)
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        XCTAssertEqual(customDelegate.promises.count, 2)
+
+        // The second listener is ready before the first one.
+        customDelegate.promises[1].succeed(.init(boundPort: 2222))
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        customDelegate.promises[0].succeed(.init(boundPort: 1111))
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        XCTAssertEqual(try firstReply.futureResult.wait(), GlobalRequest.TCPForwardingResponse(boundPort: 1111))
+        XCTAssertEqual(try secondReply.futureResult.wait(), GlobalRequest.TCPForwardingResponse(boundPort: 2222))
+    }
+
+    func testUnknownGlobalRequestReplyWaitsForEarlierReply() throws {
+        let customDelegate = DelayedGlobalRequestDelegate()
+        var harness = TestHarness()
+        harness.serverGlobalRequestDelegate = customDelegate
+
+        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let listenReply = self.channel.client.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
+        let keepaliveReply = self.channel.client.eventLoop.makePromise(of: ByteBuffer?.self)
+        let clientSSHHandler = self.channel.clientSSHHandler
+        clientSSHHandler?.sendTCPForwardingRequest(.listen(host: "localhost", port: 0), promise: listenReply)
+        clientSSHHandler?.sendGlobalRequestMessage(
+            .init(wantReply: true, type: .unknown("keepalive@openssh.com", ByteBuffer())),
+            promise: keepaliveReply
+        )
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        XCTAssertEqual(customDelegate.promises.count, 1)
+
+        customDelegate.promises[0].succeed(.init(boundPort: 1111))
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        XCTAssertEqual(try listenReply.futureResult.wait(), GlobalRequest.TCPForwardingResponse(boundPort: 1111))
+        XCTAssertThrowsError(try keepaliveReply.futureResult.wait()) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .globalRequestRefused)
+        }
     }
 
     func testGlobalRequestTooEarlyIsDelayed() throws {

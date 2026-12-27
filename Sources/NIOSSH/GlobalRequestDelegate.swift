@@ -26,6 +26,9 @@ public protocol GlobalRequestDelegate {
     ///
     /// The eventLoop associated with the promise passed in must be the same as the one used to create the handler.
     ///
+    /// The promise must always be completed: SSH requires replies to be sent in the order of the requests, so the replies
+    /// to later global requests wait for this one.
+    ///
     /// The default implementation rejects all requests to establish TCP port forwarding.
     func tcpForwardingRequest(
         _: GlobalRequest.TCPForwardingRequest,
