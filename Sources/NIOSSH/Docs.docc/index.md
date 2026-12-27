@@ -176,6 +176,7 @@ Forwarded channels are then sent from server to client using the ``SSHChannelTyp
 ### Host Key Verification
 
 - ``NIOSSHClientServerAuthenticationDelegate``
+- ``NIOSSHHostKeyAlgorithm``
 
 ### Child Channels
 

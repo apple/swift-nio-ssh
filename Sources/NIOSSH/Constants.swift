@@ -56,6 +56,12 @@ public enum Constants: Sendable {
             AES256GCMOpenSSHTransportProtection.self, AES128GCMOpenSSHTransportProtection.self,
         ]
 
+    /// The host key algorithms a client offers by default, most preferred first. These are all plain host keys: clients
+    /// have to ask for host certificates with ``SSHClientConfiguration/hostKeyAlgorithms``.
+    public static let defaultHostKeyAlgorithms: [NIOSSHHostKeyAlgorithm] = [
+        .ed25519, .ecdsaP384, .ecdsaP256, .ecdsaP521,
+    ]
+
     /// The default value for `SSHServerConfiguration.maxAuthAttempts`: the maximum number of
     /// `SSH_MSG_USERAUTH_REQUEST` messages a server processes on a single connection before
     /// disconnecting the client.

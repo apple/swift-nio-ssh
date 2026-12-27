@@ -946,7 +946,7 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
 
         let serverKeyAlgorithms = keys.flatMap { $0.hostKeyAlgorithms }
         XCTAssertEqual(serverKeyAlgorithms.count, 2)
-        let clientKeyAlgorithms = SSHKeyExchangeStateMachine.supportedServerHostKeyAlgorithms.filter {
+        let clientKeyAlgorithms = Constants.defaultHostKeyAlgorithms.map { $0.name }.filter {
             serverKeyAlgorithms.contains($0)
         }
         XCTAssertEqual(clientKeyAlgorithms.count, 2)
