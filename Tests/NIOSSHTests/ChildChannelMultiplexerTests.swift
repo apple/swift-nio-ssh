@@ -1380,6 +1380,145 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         XCTAssertEqual(harness.flushedMessages.count, 2)
     }
 
+    func testSendingEOFAfterReceivingEOF() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+        let (channel, id) = try self.openChannel(
+            harness,
+            allowRemoteHalfClosure: true,
+            errorRecorder: errorLogger
+        )
+
+        try harness.multiplexer.receiveMessage(self.eof(peerChannelID: id))
+        harness.multiplexer.parentChannelReadComplete()
+        XCTAssertTrue(channel.isActive)
+
+        try channel.close(mode: .output).wait()
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+        XCTAssertTrue(channel.isActive)
+
+        channel.triggerUserOutboundEvent(
+            SSHChannelRequestEvent.ExecRequest(command: "uname", wantReply: false),
+            promise: nil
+        )
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelRequest(
+            harness.flushedMessage(2),
+            type: .exec("uname"),
+            recipientChannel: 1,
+            wantReply: false
+        )
+
+        let didClose = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        channel.close().whenSuccess { didClose.value = true }
+        XCTAssertEqual(harness.flushedMessages.count, 4)
+        self.assertChannelClose(harness.flushedMessage(3), recipientChannel: 1)
+        XCTAssertFalse(didClose.value)
+
+        try harness.multiplexer.receiveMessage(self.close(peerChannelID: id))
+        XCTAssertTrue(didClose.value)
+        XCTAssertFalse(channel.isActive)
+        XCTAssertTrue(errorLogger.errors.isEmpty)
+    }
+
+    func testReceivingDataAfterBothEOFsFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+        let (channel, id) = try self.openChannel(
+            harness,
+            allowRemoteHalfClosure: true,
+            errorRecorder: errorLogger
+        )
+
+        try harness.multiplexer.receiveMessage(self.eof(peerChannelID: id))
+        harness.multiplexer.parentChannelReadComplete()
+        try channel.close(mode: .output).wait()
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+
+        var buffer = channel.allocator.buffer(capacity: 1024)
+        buffer.writeString("Hello from the unit tests!")
+        try harness.multiplexer.receiveMessage(self.data(peerChannelID: id, data: buffer))
+
+        XCTAssertEqual(errorLogger.errors.count, 1)
+        XCTAssertEqual((errorLogger.errors.first as? NIOSSHError)?.type, .protocolViolation)
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessage(2), recipientChannel: 1)
+        XCTAssertFalse(channel.isActive)
+    }
+
+    func testReceivingEOFAfterBothEOFsFails() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+        let (channel, id) = try self.openChannel(
+            harness,
+            allowRemoteHalfClosure: true,
+            errorRecorder: errorLogger
+        )
+
+        try harness.multiplexer.receiveMessage(self.eof(peerChannelID: id))
+        harness.multiplexer.parentChannelReadComplete()
+        try channel.close(mode: .output).wait()
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertEOF(harness.flushedMessage(1), recipientChannel: 1)
+
+        try harness.multiplexer.receiveMessage(self.eof(peerChannelID: id))
+
+        XCTAssertEqual(errorLogger.errors.count, 1)
+        XCTAssertEqual((errorLogger.errors.first as? NIOSSHError)?.type, .protocolViolation)
+        XCTAssertEqual(harness.flushedMessages.count, 3)
+        self.assertChannelClose(harness.flushedMessage(2), recipientChannel: 1)
+        XCTAssertFalse(channel.isActive)
+    }
+
+    func testQueuedEOFIsSentAfterReceivingEOF() throws {
+        let errorLogger = ErrorLoggingHandler()
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+        let (channel, id) = try self.openChannel(
+            harness,
+            initialWindowSize: 5,
+            allowRemoteHalfClosure: true,
+            errorRecorder: errorLogger
+        )
+
+        var buffer = channel.allocator.buffer(capacity: 10)
+        buffer.writeBytes(0..<10)
+        let firstHalf = try XCTUnwrap(buffer.getSlice(at: buffer.readerIndex, length: 5))
+        let secondHalf = try XCTUnwrap(buffer.getSlice(at: buffer.readerIndex + 5, length: 5))
+
+        channel.write(SSHChannelData(type: .channel, data: .byteBuffer(buffer)), promise: nil)
+        let eofComplete = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+        channel.close(mode: .output).whenSuccess { eofComplete.value = true }
+
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+        self.assertChannelData(harness.flushedMessage(1), data: firstHalf, recipientChannel: 1)
+        XCTAssertFalse(eofComplete.value)
+
+        try harness.multiplexer.receiveMessage(self.eof(peerChannelID: id))
+        try harness.multiplexer.receiveMessage(self.windowAdjust(peerChannelID: id, increment: 10))
+        harness.multiplexer.parentChannelReadComplete()
+
+        XCTAssertEqual(harness.flushedMessages.count, 4)
+        self.assertChannelData(harness.flushedMessage(2), data: secondHalf, recipientChannel: 1)
+        self.assertEOF(harness.flushedMessage(3), recipientChannel: 1)
+        XCTAssertTrue(eofComplete.value)
+        XCTAssertTrue(channel.isActive)
+        XCTAssertTrue(errorLogger.errors.isEmpty)
+    }
+
     func testDuplicateCloseFails() throws {
         let harness = self.harnessForbiddingInboundChannels()
         defer {
